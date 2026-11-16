@@ -8,6 +8,8 @@
 
 ## 2. 项目与 DOM API
 
+基础工程已实现 `GET /api/v1/health`，返回 `{ "status": "UP" }`，仅用于前后端联通检查；下列业务 API 尚未实现。
+
 | 方法 | 路径 | 请求参数 | 返回核心字段 | 用途 |
 | --- | --- | --- | --- | --- |
 | POST | `/projects` | body `{name, description?, baseUrl}` | 201 `{id,name,description,baseUrl,status,createdAt,updatedAt}` | 创建，后端严格校验 URL |

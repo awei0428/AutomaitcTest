@@ -8,6 +8,7 @@
 # Future build and runtime artifacts
 node_modules/
 dist/
+*.tsbuildinfo
 target/
 reports/
 screenshots/
