@@ -4,7 +4,7 @@
 
 前缀 `/api/v1`，JSON 请求与响应，字段使用 `camelCase`，时间为 ISO 8601 UTC。ID 在 JSON 中使用字符串，避免前端处理大整数精度问题；数据库仍使用 `BIGINT UNSIGNED`。分页参数 `page` 从 1 开始、`size` 默认 20 且最大 100；列表响应统一 `{ "items": [], "page": 1, "size": 20, "total": 0 }`。成功的单对象响应直接返回业务对象；创建返回 201，普通查询/修改返回 200；异步执行创建返回 202。
 
-错误统一为 `{ "code": "VALIDATION_ERROR", "message": "...", "details": [] }`，不回显秘密和内部堆栈。主要状态：400 参数/Schema 错误，403 目标地址被策略拒绝，404 资源不存在，409 状态或版本冲突，422 模型输出不合格/DOM 映射无效，429 队列满，502/504 AI 或浏览器外部依赖失败。请求必须限制正文长度。MVP 单操作者仅监听受信任的本机网络；公开部署前必须增加身份验证与 CSRF/CORS 策略。
+错误统一为 `{ "code": "VALIDATION_ERROR", "message": "...", "details": [] }`，不回显秘密和内部堆栈。主要状态：400 参数/Schema 错误，403 目标地址被策略拒绝，404 资源不存在，409 状态或版本冲突，422 模型输出不合格/用例规则无效，429 队列满，502/504 AI 或浏览器外部依赖失败，503 AI 未配置。请求必须限制正文长度。MVP 单操作者仅监听受信任的本机网络；公开部署前必须增加身份验证与 CSRF/CORS 策略。
 
 ## 2. 项目与 DOM API
 
@@ -26,6 +26,8 @@ DOM 元素示例：`{ "elementId":"E001", "tagName":"input", "type":"text", "rol
 
 ## 3. 用例 API
 
+阶段五已实现本节手工创建、列表、详情、修改、审核和归档 API，并以真实 MySQL 验证。`generate` API 和 OpenAI 兼容客户端已接入；未提供真实模型配置时返回 503，不保存用例。真实大模型返回与 Schema 校验仍待外部接口验证。
+
 | 方法 | 路径 | 请求参数 | 返回核心字段 | 用途 |
 | --- | --- | --- | --- | --- |
 | POST | `/projects/{projectId}/cases/generate` | body `{requirementText,maxCases?}`；使用最近 DOM 快照 | 201 `{cases:[{id,title,status:"DRAFT",source:"AI",version}],validationWarnings:[]}` | 调用 AI、校验并保存草稿；失败时不保存伪用例 |
@@ -33,7 +35,7 @@ DOM 元素示例：`{ "elementId":"E001", "tagName":"input", "type":"text", "rol
 | GET | `/projects/{projectId}/cases` | query `page,size,status?` | 分页用例摘要 | 用例列表 |
 | GET | `/cases/{caseId}` | path ID | `{id,projectId,title,requirementText,pagePath,elementMap,steps,source,status,version,...}` | 查看与编辑 |
 | PUT | `/cases/{caseId}` | body `{title,requirementText,steps,version}` | 更新后的用例，版本加一，状态 `DRAFT` | 编辑并重新校验；乐观锁冲突 409 |
-| POST | `/cases/{caseId}/approve` | body `{version}` | 用例详情，状态 `READY` | 人工审核后确认可执行 |
+| POST | `/cases/{caseId}/approve` | body `{version}` | 用例详情，状态 `READY`、版本加一 | 人工审核后确认可执行 |
 | DELETE | `/cases/{caseId}` | path ID | 200 `{id,status:"ARCHIVED"}` | 归档，不删历史 |
 
 用例步骤的四个必有字段：`action`、`targetElementId`、`params`、`expected`。`goto`、`assertUrlContains` 的 `targetElementId` 必须是 `null`；`assertText` 可以是 `null`（全页）或已知元素 ID；其他元素级动作必须引用快照 ID。动作与参数约束：
@@ -42,7 +44,7 @@ DOM 元素示例：`{ "elementId":"E001", "tagName":"input", "type":"text", "rol
 | --- | --- | --- |
 | `goto` | `{path}` | `urlContains` 或 `none` |
 | `click` | `{}` | `textVisible`、`urlContains`、`elementVisible` 或 `none` |
-| `fill` | `{value}` | `fieldValue` 或 `none` |
+| `fill` | `{value}` 或 `{secretRef}` 二选一；密码框只能用 `TEST_SECRET_` 前缀的引用 | `fieldValue`（同值/同引用）或 `none` |
 | `clear` | `{}` | `fieldValue`（空字符串）或 `none` |
 | `selectOption` | `{value}` | `fieldValue` 或 `none` |
 | `check` / `uncheck` | `{}` | `checked` / `unchecked` |

@@ -1,0 +1,163 @@
+package com.graduation.smartwebtest.casework;
+
+import com.graduation.smartwebtest.api.ApiException;
+import com.graduation.smartwebtest.dom.DomScanResponse;
+import com.graduation.smartwebtest.dom.DomScanService;
+import com.graduation.smartwebtest.project.PageResponse;
+import com.graduation.smartwebtest.project.ProjectResponse;
+import com.graduation.smartwebtest.project.ProjectService;
+import com.graduation.smartwebtest.security.TargetUrlPolicy;
+import java.util.ArrayList;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@Service
+public class CaseService {
+    private final CaseRepository repository;
+    private final ProjectService projectService;
+    private final DomScanService domScanService;
+    private final CaseStepValidator validator;
+    private final CaseGenerationParser parser;
+    private final OpenAiCompatibleClient aiClient;
+    private final TargetUrlPolicy targetUrlPolicy;
+    private final TransactionTemplate transactions;
+
+    public CaseService(CaseRepository repository, ProjectService projectService, DomScanService domScanService,
+                       CaseStepValidator validator, CaseGenerationParser parser,
+                       OpenAiCompatibleClient aiClient, TargetUrlPolicy targetUrlPolicy,
+                       TransactionTemplate transactions) {
+        this.repository = repository;
+        this.projectService = projectService;
+        this.domScanService = domScanService;
+        this.validator = validator;
+        this.parser = parser;
+        this.aiClient = aiClient;
+        this.targetUrlPolicy = targetUrlPolicy;
+        this.transactions = transactions;
+    }
+
+    @Transactional
+    public CaseResponse createManual(long projectId, CaseRequest request) {
+        ProjectResponse project = activeProject(projectId);
+        DomScanResponse snapshot = currentSnapshot(projectId, request.pagePath());
+        validator.validate(request.steps(), snapshot, project.baseUrl());
+        long id = repository.create(projectId, title(request.title()), requirement(request.requirementText()),
+            request.pagePath(), snapshot, request.steps(), "MANUAL");
+        return get(id);
+    }
+
+    public GeneratedCasesResponse generate(long projectId, CaseGenerateRequest request) {
+        ProjectResponse project = activeProject(projectId);
+        int maxCases = request.maxCases() == null ? 1 : request.maxCases();
+        if (maxCases < 1 || maxCases > 3) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "maxCases 必须在 1 到 3 之间");
+        }
+        DomScanResponse snapshot = domScanService.getSnapshot(projectId);
+        targetUrlPolicy.validateRequestUrl(snapshot.pageUrl(), project.baseUrl());
+        String requirement = requirement(request.requirementText());
+        List<CaseGenerationParser.Draft> drafts = parser.parse(aiClient.generate(requirement, snapshot, maxCases), maxCases);
+        for (CaseGenerationParser.Draft draft : drafts) {
+            if (!draft.pagePath().equals(snapshot.pagePath())) {
+                throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_MODEL_OUTPUT", "模型页面路径与快照不一致");
+            }
+            validator.validate(draft.steps(), snapshot, project.baseUrl());
+        }
+        List<CaseSummary> saved = transactions.execute(status -> {
+            List<CaseSummary> result = new ArrayList<>();
+            for (CaseGenerationParser.Draft draft : drafts) {
+                long id = repository.create(projectId, title(draft.title()), requirement,
+                    draft.pagePath(), snapshot, draft.steps(), "AI");
+                result.add(get(id).summary());
+            }
+            return result;
+        });
+        return new GeneratedCasesResponse(saved, List.of());
+    }
+
+    public CaseResponse get(long caseId) {
+        return repository.findById(caseId).orElseThrow(() -> new ApiException(
+            HttpStatus.NOT_FOUND, "CASE_NOT_FOUND", "测试用例不存在"));
+    }
+
+    public PageResponse<CaseSummary> list(long projectId, int page, int size, String status) {
+        projectService.get(projectId);
+        if (page < 1 || page > 10000 || size < 1 || size > 100) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "分页参数超出范围");
+        }
+        if (status != null && !List.of("DRAFT", "READY", "ARCHIVED").contains(status)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "用例状态不合法");
+        }
+        return new PageResponse<>(repository.list(projectId, status, size, (page - 1) * size),
+            page, size, repository.count(projectId, status));
+    }
+
+    @Transactional
+    public CaseResponse update(long caseId, CaseUpdateRequest request) {
+        CaseResponse current = get(caseId);
+        if (current.status().equals("ARCHIVED")) {
+            throw new ApiException(HttpStatus.CONFLICT, "CASE_ARCHIVED", "已归档用例不能修改");
+        }
+        ProjectResponse project = activeProject(Long.parseLong(current.projectId()));
+        targetUrlPolicy.validateRequestUrl(current.elementMap().pageUrl(), project.baseUrl());
+        validator.validate(request.steps(), current.elementMap(), project.baseUrl());
+        if (repository.update(caseId, request.version(), title(request.title()),
+            requirement(request.requirementText()), request.steps()) == 0) {
+            throw new ApiException(HttpStatus.CONFLICT, "CASE_VERSION_CONFLICT", "用例版本或状态已变化");
+        }
+        return get(caseId);
+    }
+
+    @Transactional
+    public CaseResponse approve(long caseId, ApprovalRequest request) {
+        CaseResponse current = get(caseId);
+        ProjectResponse project = activeProject(Long.parseLong(current.projectId()));
+        targetUrlPolicy.validateRequestUrl(current.elementMap().pageUrl(), project.baseUrl());
+        validator.validate(current.steps(), current.elementMap(), project.baseUrl());
+        if (repository.approve(caseId, request.version()) == 0) {
+            throw new ApiException(HttpStatus.CONFLICT, "CASE_VERSION_CONFLICT", "用例版本或状态已变化");
+        }
+        return get(caseId);
+    }
+
+    @Transactional
+    public CaseResponse archive(long caseId) {
+        get(caseId);
+        repository.archive(caseId);
+        return get(caseId);
+    }
+
+    private ProjectResponse activeProject(long projectId) {
+        ProjectResponse project = projectService.get(projectId);
+        if (!project.status().equals("ACTIVE")) {
+            throw new ApiException(HttpStatus.CONFLICT, "PROJECT_ARCHIVED", "项目已归档");
+        }
+        return project;
+    }
+
+    private DomScanResponse currentSnapshot(long projectId, String pagePath) {
+        DomScanResponse snapshot = domScanService.getSnapshot(projectId);
+        if (!snapshot.pagePath().equals(pagePath)) {
+            throw new ApiException(HttpStatus.CONFLICT, "DOM_SNAPSHOT_MISMATCH", "请先扫描该页面");
+        }
+        return snapshot;
+    }
+
+    private static String title(String value) {
+        String normalized = value.trim();
+        if (normalized.isEmpty() || normalized.length() > 150) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "用例标题不合法");
+        }
+        return normalized;
+    }
+
+    private static String requirement(String value) {
+        String normalized = value.trim();
+        if (normalized.isEmpty() || normalized.length() > 2000) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "测试需求不合法");
+        }
+        return normalized;
+    }
+}
