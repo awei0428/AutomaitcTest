@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, ConfigProvider, Empty, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Typography, message } from 'antd';
+import { Alert, Button, ConfigProvider, Empty, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, Typography, message, theme as antdTheme } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { api, post, put, type ApiError, type CaseSummary, type DomElement, type Page, type Project, type Report, type Run, type Snapshot, type TestCase } from './api';
 import { actionLabels, freshStep, fromStep, StepEditor, toStep, type StepDraft } from './StepEditor';
@@ -13,6 +13,10 @@ function errorText(error: unknown) { return (error as ApiError)?.message || '请
 function Status({ value }: { value: string }) { return <Tag color={stateColor[value] ?? 'default'}>{stateText[value] ?? value}</Tag>; }
 
 export default function App() {
+  const [colorMode, setColorMode] = useState<'dark' | 'light'>(() => {
+    const requested = new URLSearchParams(window.location.search).get('theme');
+    return (window.localStorage.getItem('test-workbench-theme') ?? requested) === 'light' ? 'light' : 'dark';
+  });
   const [view, setView] = useState<View>(() => {
     const value = new URLSearchParams(window.location.search).get('view');
     return value === 'page' || value === 'cases' || value === 'runs' ? value : 'projects';
@@ -37,6 +41,11 @@ export default function App() {
   const [newProjectUrl, setNewProjectUrl] = useState('http://localhost:5000');
   const [newProjectDescription, setNewProjectDescription] = useState('');
   const [messageApi, contextHolder] = message.useMessage();
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = colorMode;
+    window.localStorage.setItem('test-workbench-theme', colorMode);
+  }, [colorMode]);
 
   const project = projects.find(item => item.id === projectId);
   const readyElements = useMemo(() => snapshot?.elements.filter(item => item.locatorCandidates.some(candidate => candidate.verifiedUnique)) ?? [], [snapshot]);
@@ -148,16 +157,16 @@ export default function App() {
   ];
   const editorSnapshot = selectedCase?.elementMap ?? snapshot;
 
-  return <ConfigProvider theme={{ token: { colorPrimary: '#254b69', colorInfo: '#254b69', colorSuccess: '#2b7656', colorWarning: '#bb6b21', colorError: '#b3473d', borderRadius: 7, fontFamily: '"Noto Sans SC", "Microsoft YaHei", sans-serif' } }}>
+  return <ConfigProvider theme={{ algorithm: colorMode === 'dark' ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm, token: { colorPrimary: colorMode === 'dark' ? '#a995eb' : '#6853b4', colorInfo: colorMode === 'dark' ? '#a995eb' : '#6853b4', colorSuccess: colorMode === 'dark' ? '#5fc4a7' : '#168766', colorWarning: '#c99554', colorError: '#d56d75', colorBgBase: colorMode === 'dark' ? '#18191d' : '#ffffff', borderRadius: 6, fontFamily: '"Inter", "Noto Sans SC", "Microsoft YaHei", sans-serif' }, components: { Button: { primaryShadow: 'none' }, Table: { headerBg: colorMode === 'dark' ? '#24262b' : '#f6f7f9' } } }}>
     {contextHolder}<div className="app-shell"><aside className="sidebar">
-      <div className="brand"><span className="brand-mark">AT</span><span>自动化测试<br /><small>测试工作台</small></span></div>
+      <div className="brand"><span className="brand-mark">W<span className="brand-mark-dot">.</span></span><span>WebTest<br /><small>自动化测试工作台</small></span></div>
       <div className="side-caption">工作空间</div><nav aria-label="主导航">
         {([['projects', '项目'], ['page', '页面结构'], ['cases', '测试用例'], ['runs', '执行记录']] as const).map(([key, text]) =>
-          <button key={key} data-short={text.slice(0, 1)} className={`nav-item ${view === key ? 'active' : ''}`} onClick={() => setView(key)}>{text}</button>)}
-      </nav><div className="side-foot"><span className="live-dot" /> 本地开发环境<br /><small>真实浏览器结果 · Chromium</small></div>
+          <button key={key} data-short={text.slice(0, 1)} className={`nav-item ${view === key ? 'active' : ''}`} onClick={() => setView(key)}><span className={`nav-glyph nav-glyph-${key}`} aria-hidden="true" />{text}</button>)}
+      </nav><div className="side-foot"><span className="live-dot" /> 本地开发环境<br /><small>Chromium 浏览器执行</small></div>
     </aside><main className="workspace"><header className="topbar">
-      <div className="breadcrumbs">工作空间 <span>/</span> {project?.name || '选择项目'} <span>/</span> {({ projects: '项目', page: '页面结构', cases: '测试用例', runs: '执行记录' })[view]}</div>
-      <Select className="project-picker" value={projectId || undefined} placeholder="选择项目" onChange={setProjectId} options={projects.map(item => ({ value: item.id, label: item.name }))} />
+      <div className="breadcrumbs">工作空间 <span>/</span> {project?.name || '选择项目'} <span>/</span> <strong>{({ projects: '项目', page: '页面结构', cases: '测试用例', runs: '执行记录' })[view]}</strong></div>
+      <div className="topbar-actions"><Select className="project-picker" value={projectId || undefined} placeholder="选择项目" onChange={setProjectId} options={projects.map(item => ({ value: item.id, label: item.name }))} /><button className="theme-toggle" type="button" aria-label={`切换到${colorMode === 'dark' ? '浅色' : '深色'}界面`} aria-pressed={colorMode === 'dark'} onClick={() => setColorMode(current => current === 'dark' ? 'light' : 'dark')}><span className="theme-toggle-glyph" aria-hidden="true" />{colorMode === 'dark' ? '深色' : '浅色'}</button></div>
     </header><div className="content">
       {notice && <Alert className="notice" type="error" showIcon message={notice} closable onClose={() => setNotice('')} />}
       {view === 'projects' && <><div className="page-heading"><div><h1>测试项目</h1><p>管理目标站点，并从一个页面开始扫描。</p></div><Button type="primary" onClick={() => openProjectEditor()}>新建项目</Button></div>
