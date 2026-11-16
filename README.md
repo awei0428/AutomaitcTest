@@ -1,6 +1,6 @@
 # 基于大语言模型与 DOM 结构分析的 Web 应用智能自动化测试系统
 
-当前状态：**阶段一设计文档已完成；阶段二基础工程已建立并验证，The Internet 本地部署仍待验证。尚未发布系统版本。** Docker Desktop 已安装，但 Windows 虚拟机相关功能启用后需要重启，当前 Docker 引擎尚未运行。
+当前状态：**阶段一与阶段二已完成，等待阶段二验收；尚未发布测试平台正式版本。** 前后端基础工程已实际启动，The Internet 已作为独立容器部署并验证六个重点页面。项目管理、DOM 解析、AI 和测试执行等业务功能尚未开发。
 
 本仓库用于毕业设计项目。平台与被测网站是两个独立应用；第一版计划以本地部署的 [The Internet](https://github.com/saucelabs/the-internet) 作为被测对象，上游源码不纳入本仓库，也不修改上游代码。
 
@@ -19,6 +19,10 @@
 前端 React、TypeScript、Vite、Ant Design；后端 Java 17、Spring Boot 3、Maven；MySQL 8.0；Playwright Java + Chromium；可配置 OpenAI 兼容大模型 API；Git。
 
 当前已落地 `frontend/` 的 React + TypeScript + Vite + Ant Design 基础工程，以及 `backend/` 的 Java 17 + Spring Boot 3 + Maven 基础工程。MySQL、Playwright 和 AI 模块将在后续阶段接入。
+
+## 被测网站
+
+The Internet 的上游源码单独检出在 `D:\Codex-items\the-internet-demo`，固定构建提交 `dd692f41b39503a8355693d6ce1c49a67955f19b`，**不属于本平台仓库**。Docker 镜像 `the-internet:dd692f4`，容器 `the-internet-demo`，仅绑定本机 `127.0.0.1:5000`。访问 [http://localhost:5000](http://localhost:5000)。重新开机后如容器未运行，执行 `docker start the-internet-demo`。完整构建及验证记录见[阶段二实施记录](docs/06-阶段二实施记录.md)。
 
 ## 当前工程启动与验证
 
