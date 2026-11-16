@@ -1,6 +1,6 @@
 # 基于大语言模型与 DOM 结构分析的 Web 应用智能自动化测试系统
 
-当前状态：**阶段一与阶段二已完成，等待阶段二验收；尚未发布测试平台正式版本。** 前后端基础工程已实际启动，The Internet 已作为独立容器部署并验证六个重点页面。项目管理、DOM 解析、AI 和测试执行等业务功能尚未开发。
+当前状态：**阶段一至阶段三已完成，等待阶段三验收；尚未发布测试平台正式版本。** 项目管理 API 已连接真实 MySQL 8.0；DOM 解析、AI 用例生成、测试执行和报告等模块尚未开发。
 
 本仓库用于毕业设计项目。平台与被测网站是两个独立应用；第一版计划以本地部署的 [The Internet](https://github.com/saucelabs/the-internet) 作为被测对象，上游源码不纳入本仓库，也不修改上游代码。
 
@@ -13,12 +13,14 @@
 3. [数据库设计](docs/03-数据库设计.md)
 4. [API 接口设计](docs/04-API接口设计.md)
 5. [开发阶段计划](docs/05-开发阶段计划.md)
+6. [阶段二实施记录](docs/06-阶段二实施记录.md)
+7. [阶段三实施记录](docs/07-阶段三实施记录.md)
 
 ## 固定技术栈
 
 前端 React、TypeScript、Vite、Ant Design；后端 Java 17、Spring Boot 3、Maven；MySQL 8.0；Playwright Java + Chromium；可配置 OpenAI 兼容大模型 API；Git。
 
-当前已落地 `frontend/` 的 React + TypeScript + Vite + Ant Design 基础工程，以及 `backend/` 的 Java 17 + Spring Boot 3 + Maven 基础工程。MySQL、Playwright 和 AI 模块将在后续阶段接入。
+当前已落地 `frontend/` 的 React + TypeScript + Vite + Ant Design 基础工程，以及 `backend/` 的 Java 17 + Spring Boot 3 + Maven、Spring JDBC、Flyway、MySQL 8.0 项目管理模块。Playwright 和 AI 模块将在后续阶段接入。
 
 ## 被测网站
 
@@ -26,13 +28,14 @@ The Internet 的上游源码单独检出在 `D:\Codex-items\the-internet-demo`�
 
 ## 当前工程启动与验证
 
+先安装并启动 Docker Desktop，确保 The Internet 容器可用。项目 MySQL 使用独立容器，绑定本机 3307，不更改已有的 3306 服务。在项目根目录执行：
+
 ```powershell
-cd backend
-mvn test
-mvn spring-boot:run
+.\scripts\setup-dev-mysql.ps1
+.\scripts\run-backend.ps1
 ```
 
-后端在 `http://127.0.0.1:8080` 启动，`GET /api/v1/health` 返回 `{"status":"UP"}`。另开终端：
+首次运行会生成仅供本机使用的 `.env.local`，含随机数据库凭据；该文件已被 Git 忽略，**不要上传或分享**。后端在 `http://127.0.0.1:8080` 启动，Flyway 自动执行 `V1__create_test_project.sql`。`GET /api/v1/health` 返回 `{"status":"UP"}`。另开终端：
 
 ```powershell
 cd frontend
@@ -41,7 +44,7 @@ npm run build
 npm run dev
 ```
 
-前端默认使用 `http://127.0.0.1:5173`，若端口被占用 Vite 会显示实际端口。开发服务器把 `/api` 转发到后端。当前页面仅展示真实健康检查状态，尚无项目管理等业务功能。
+前端默认使用 `http://127.0.0.1:5173`，若端口被占用 Vite 会显示实际端口。开发服务器把 `/api` 转发到后端。当前页面仅展示真实健康检查状态；项目管理 API 已实现，但前端项目管理页面计划在阶段七开发。项目接口见 [API 设计](docs/04-API接口设计.md)。
 
 ## 当前环境摘要（2026-11-16）
 
@@ -49,6 +52,6 @@ npm run dev
 
 ## 源码与密钥
 
-`backend/src/main/java` 是后端入口与 API；`backend/src/main/resources` 是运行配置；`frontend/src` 是前端入口与页面；`docs/` 是设计和实施记录。阅读顺序：先读上述设计文档，再读 `backend/pom.xml` 与 `SmartWebTestApplication.java`，最后读 `frontend/package.json`、`src/main.tsx` 与 `src/App.tsx`。API Key、数据库密码、登录凭证等仅由环境变量或本地忽略的配置文件提供，不提交到 Git。
+`backend/src/main/java` 是后端入口、项目模块与 URL 策略；`backend/src/main/resources/db/migration` 是数据库迁移；`frontend/src` 是前端入口与页面；`scripts/` 是本地开发启动脚本；`docs/` 是设计和实施记录。阅读顺序：先读设计与阶段记录，再读 `backend/pom.xml`、`SmartWebTestApplication.java`、数据库迁移、`project/` 和 `security/`，最后读 `frontend/package.json`、`src/main.tsx` 与 `src/App.tsx`。API Key、数据库密码、登录凭证等仅由环境变量或本地忽略的配置文件提供，不提交到 Git。
 
 私有源码仓库：[awei0428/AutomaitcTest](https://github.com/awei0428/AutomaitcTest)。每个经过验证的稳定检查点提交并推送；提交记录是版本依据，不把未完成阶段称作正式发布。

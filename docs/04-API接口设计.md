@@ -8,7 +8,7 @@
 
 ## 2. 项目与 DOM API
 
-基础工程已实现 `GET /api/v1/health`，返回 `{ "status": "UP" }`，仅用于前后端联通检查；下列业务 API 尚未实现。
+基础工程已实现 `GET /api/v1/health`，返回 `{ "status": "UP" }`，用于前后端联通检查。阶段三已实现并真实验证下表中的项目创建、列表、详情、修改和归档 API；DOM API 尚未实现。当前项目 ID 以字符串返回，时间为 UTC ISO 8601。
 
 | 方法 | 路径 | 请求参数 | 返回核心字段 | 用途 |
 | --- | --- | --- | --- | --- |
@@ -16,7 +16,7 @@
 | GET | `/projects` | query `page,size,status?` | 分页项目摘要 | 项目列表 |
 | GET | `/projects/{projectId}` | path ID | 项目详情，含最近扫描摘要 `domPagePath,domScannedAt` | 查看项目 |
 | PUT | `/projects/{projectId}` | body `{name,description?,baseUrl}` | 更新后的项目 | 修改；变更 URL 后清除最近 DOM 快照，旧用例不可自动复用 |
-| DELETE | `/projects/{projectId}` | path ID | 200 `{id,status:"ARCHIVED"}` | 归档，不删历史 |
+| DELETE | `/projects/{projectId}` | path ID | 200 完整项目详情，`status:"ARCHIVED"` | 归档，不删历史 |
 | POST | `/projects/{projectId}/dom-scans` | body `{pagePath}` | 200 `{pageUrl,pagePath,scannedAt,elements,truncated,totalElements}` | 真实浏览器扫描并保存最新快照 |
 | GET | `/projects/{projectId}/dom-snapshot` | path ID | 最近扫描响应；未扫描返回 404 | 查看元素列表 |
 

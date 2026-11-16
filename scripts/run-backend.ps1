@@ -1,0 +1,19 @@
+$ErrorActionPreference = 'Stop'
+$projectRoot = Split-Path -Parent $PSScriptRoot
+$secretPath = Join-Path $projectRoot '.env.local'
+if (-not (Test-Path -LiteralPath $secretPath)) {
+    throw '缺少 .env.local；请先运行 scripts/setup-dev-mysql.ps1'
+}
+
+foreach ($line in Get-Content -LiteralPath $secretPath) {
+    if ($line -match '^(DB_USERNAME|DB_PASSWORD)=(.*)$') {
+        [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
+    }
+}
+
+Push-Location (Join-Path $projectRoot 'backend')
+try {
+    mvn spring-boot:run
+} finally {
+    Pop-Location
+}

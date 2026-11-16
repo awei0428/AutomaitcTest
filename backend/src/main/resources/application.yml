@@ -1,6 +1,17 @@
 server:
+  address: 127.0.0.1
   port: 8080
 
 spring:
   application:
     name: smart-web-test
+  datasource:
+    url: ${DB_URL:jdbc:mysql://127.0.0.1:3307/smart_web_test?connectionTimeZone=UTC}
+    username: ${DB_USERNAME:smart_test}
+    password: ${DB_PASSWORD:}
+  flyway:
+    enabled: true
+
+app:
+  targets:
+    allowed-origins: ${TARGET_ALLOWED_ORIGINS:http://localhost:5000,http://127.0.0.1:5000}
