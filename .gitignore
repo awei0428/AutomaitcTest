@@ -1,0 +1,16 @@
+# Local secrets and configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Future build and runtime artifacts
+node_modules/
+dist/
+target/
+reports/
+screenshots/
+*.log
+.idea/
+.vscode/

@@ -1,0 +1,69 @@
+# 04 API 接口设计
+
+## 1. 通用约定
+
+前缀 `/api/v1`，JSON 请求与响应，字段使用 `camelCase`，时间为 ISO 8601 UTC。ID 在 JSON 中使用字符串，避免前端处理大整数精度问题；数据库仍使用 `BIGINT UNSIGNED`。分页参数 `page` 从 1 开始、`size` 默认 20 且最大 100；列表响应统一 `{ "items": [], "page": 1, "size": 20, "total": 0 }`。成功的单对象响应直接返回业务对象；创建返回 201，普通查询/修改返回 200；异步执行创建返回 202。
+
+错误统一为 `{ "code": "VALIDATION_ERROR", "message": "...", "details": [] }`，不回显秘密和内部堆栈。主要状态：400 参数/Schema 错误，403 目标地址被策略拒绝，404 资源不存在，409 状态或版本冲突，422 模型输出不合格/DOM 映射无效，429 队列满，502/504 AI 或浏览器外部依赖失败。请求必须限制正文长度。MVP 单操作者仅监听受信任的本机网络；公开部署前必须增加身份验证与 CSRF/CORS 策略。
+
+## 2. 项目与 DOM API
+
+| 方法 | 路径 | 请求参数 | 返回核心字段 | 用途 |
+| --- | --- | --- | --- | --- |
+| POST | `/projects` | body `{name, description?, baseUrl}` | 201 `{id,name,description,baseUrl,status,createdAt,updatedAt}` | 创建，后端严格校验 URL |
+| GET | `/projects` | query `page,size,status?` | 分页项目摘要 | 项目列表 |
+| GET | `/projects/{projectId}` | path ID | 项目详情，含最近扫描摘要 `domPagePath,domScannedAt` | 查看项目 |
+| PUT | `/projects/{projectId}` | body `{name,description?,baseUrl}` | 更新后的项目 | 修改；变更 URL 后清除最近 DOM 快照，旧用例不可自动复用 |
+| DELETE | `/projects/{projectId}` | path ID | 200 `{id,status:"ARCHIVED"}` | 归档，不删历史 |
+| POST | `/projects/{projectId}/dom-scans` | body `{pagePath}` | 200 `{pageUrl,pagePath,scannedAt,elements,truncated,totalElements}` | 真实浏览器扫描并保存最新快照 |
+| GET | `/projects/{projectId}/dom-snapshot` | path ID | 最近扫描响应；未扫描返回 404 | 查看元素列表 |
+
+`pagePath` 必须以 `/` 开头，不能含协议、主机、反斜杠或 `..` 路径穿越；与基础 URL 合成后再次执行访问策略。项目改 URL 后，旧用例标记需要重新审核；执行器拒绝其 URL 与当前项目不一致的历史映射。
+
+DOM 元素示例：`{ "elementId":"E001", "tagName":"input", "type":"text", "role":"textbox", "id":"username", "name":"username", "placeholder":null, "ariaLabel":null, "label":"Username", "text":"", "locatorCandidates":[{"strategy":"label","value":"Username"}] }`。`elements` 默认最多 200 条；响应中的定位信息只是审核信息，后端执行仍以保存的映射和运行期校验为准。
+
+## 3. 用例 API
+
+| 方法 | 路径 | 请求参数 | 返回核心字段 | 用途 |
+| --- | --- | --- | --- | --- |
+| POST | `/projects/{projectId}/cases/generate` | body `{requirementText,maxCases?}`；使用最近 DOM 快照 | 201 `{cases:[{id,title,status:"DRAFT",source:"AI",version}],validationWarnings:[]}` | 调用 AI、校验并保存草稿；失败时不保存伪用例 |
+| POST | `/projects/{projectId}/cases` | body `{title,requirementText,pagePath,steps}`；元素映射取自同路径最新快照 | 201 用例详情 | 手工创建草稿 |
+| GET | `/projects/{projectId}/cases` | query `page,size,status?` | 分页用例摘要 | 用例列表 |
+| GET | `/cases/{caseId}` | path ID | `{id,projectId,title,requirementText,pagePath,elementMap,steps,source,status,version,...}` | 查看与编辑 |
+| PUT | `/cases/{caseId}` | body `{title,requirementText,steps,version}` | 更新后的用例，版本加一，状态 `DRAFT` | 编辑并重新校验；乐观锁冲突 409 |
+| POST | `/cases/{caseId}/approve` | body `{version}` | 用例详情，状态 `READY` | 人工审核后确认可执行 |
+| DELETE | `/cases/{caseId}` | path ID | 200 `{id,status:"ARCHIVED"}` | 归档，不删历史 |
+
+用例步骤的四个必有字段：`action`、`targetElementId`、`params`、`expected`。`goto`、`assertUrlContains` 的 `targetElementId` 必须是 `null`；`assertText` 可以是 `null`（全页）或已知元素 ID；其他元素级动作必须引用快照 ID。动作与参数约束：
+
+| action | 必需 `params` | `expected` 核心要求 |
+| --- | --- | --- |
+| `goto` | `{path}` | `urlContains` 或 `none` |
+| `click` | `{}` | `textVisible`、`urlContains`、`elementVisible` 或 `none` |
+| `fill` | `{value}` | `fieldValue` 或 `none` |
+| `clear` | `{}` | `fieldValue`（空字符串）或 `none` |
+| `selectOption` | `{value}` | `fieldValue` 或 `none` |
+| `check` / `uncheck` | `{}` | `checked` / `unchecked` |
+| `assertText` | `{value, match:"contains"|"exact"}` | `{kind:"textVisible",value}`，与参数一致 |
+| `assertVisible` | `{}` | `{kind:"elementVisible",elementId}` |
+| `assertUrlContains` | `{value}` | `{kind:"urlContains",value}` |
+| `waitForVisible` | `{timeoutMs?}` | `{kind:"elementVisible",elementId}` |
+
+所有动作只接受上述字段；`expected` 格式统一为 `{kind,value? / elementId?}`。`value` 的长度、`timeoutMs` 范围、最大步骤数由后端 Schema 限定。每条可执行用例至少有一个实际断言；点击后的 `none` 不构成通过依据。`goto.path` 必须位于项目允许的目标内。
+
+## 4. 执行、报告与截图 API
+
+| 方法 | 路径 | 请求参数 | 返回核心字段 | 用途 |
+| --- | --- | --- | --- | --- |
+| POST | `/executions` | body `{caseId}`，仅 `READY` | 202 `{id,projectId,caseId,status:"QUEUED",queuedAt}` | 排队启动真实浏览器任务 |
+| GET | `/executions/{taskId}` | path ID | `{id,projectId,caseId,caseVersion,status,queuedAt,startedAt,finishedAt,errorSummary}` | 轮询状态 |
+| GET | `/executions` | query `projectId?,caseId?,status?,page,size` | 分页任务摘要 | 历史记录 |
+| GET | `/executions/{taskId}/steps` | path ID | `{items:[{id,stepIndex,action,targetElementId,status,startedAt,finishedAt,actualSummary,failureReason,logText,hasScreenshot}]}` | 执行过程与日志 |
+| GET | `/executions/{taskId}/report` | path ID | `{id,taskId,status,totalSteps,passedSteps,failedSteps,skippedSteps,durationMs,summary,generatedAt,steps:[...]}` | 终态报告；未完成返回 409 |
+| GET | `/executions/{taskId}/steps/{stepId}/screenshot` | path IDs | `image/png`，无截图返回 404 | 查看受控失败截图 |
+
+执行器严格按步骤顺序运行。断言失败记 `FAILED`，系统/浏览器异常记任务 `ERROR`，剩余步骤记 `SKIPPED`。报告的计数由真实步骤记录计算，客户端无法传入通过数。前端每 1–2 秒轮询任务，进入终态后停止；具体间隔在联调时调整。
+
+## 5. 状态与数据一致性
+
+项目 `ACTIVE/ARCHIVED`；用例 `DRAFT/READY/ARCHIVED`；任务 `QUEUED/RUNNING/PASSED/FAILED/ERROR`；步骤 `PASSED/FAILED/SKIPPED`。生成失败不创建草稿；用例审核前不能执行；用例编辑后回到草稿；已排队任务保存步骤与映射副本。API 不接受前端提交 `status=PASSED`、报告计数或截图路径。此文档是阶段一接口契约，尚未实现或运行接口。
