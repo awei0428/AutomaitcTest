@@ -117,3 +117,4 @@ button{font:inherit}
 
 .project-modal-footer{display:flex;align-items:center;justify-content:space-between;gap:15px}.project-modal-footer>.ant-space{margin-left:auto}
 .report-overview{display:flex;align-items:center;gap:26px;background:#f2f6f7;border:1px solid #e0e8eb;padding:17px 20px;margin:18px 0}.report-overview>div:not(.result-meter){display:flex;align-items:baseline;gap:8px;white-space:nowrap}.report-overview strong{font:700 26px Georgia,serif;color:#245573}.report-overview span{font-size:12px;color:#6e828d}.result-meter{height:8px;flex:1;background:#e4bdad;border-radius:8px;overflow:hidden}.result-meter span{display:block;height:100%;background:#6da98b}@media(max-width:620px){.report-overview{flex-wrap:wrap}.result-meter{flex-basis:100%}}
+.case-modal .editor-actions{position:sticky;bottom:0;background:#fff;z-index:2;padding-bottom:4px;box-shadow:0 -8px 16px rgba(255,255,255,.92)}

@@ -74,7 +74,7 @@ public class RunService {
         try {
             workers.execute(() -> execute(id, project, testCase));
         } catch (RejectedExecutionException exception) {
-            repository.finish(id, 0, 1, "执行队列已满", "任务未启动：执行队列已满");
+            repository.finish(id, 0, 0, "执行队列已满", "任务未启动：执行队列已满");
         }
         return get(id);
     }
@@ -162,11 +162,10 @@ public class RunService {
                 } finally { context.close(); }
             } finally { browser.close(); }
         } catch (RuntimeException exception) {
-            failed++;
             failure = "浏览器启动或页面加载失败：" + safeReason(exception);
         } finally {
-            String summary = failed == 0 ? "全部 " + passed + " 个步骤通过" :
-                passed + " 个步骤通过，" + failed + " 个失败；" + failure;
+            String summary = failure == null ? "全部 " + passed + " 个步骤通过" :
+                passed + " 个步骤通过，" + failed + " 个步骤失败；" + failure;
             repository.finish(id, passed, failed, failure, summary);
         }
     }

@@ -67,7 +67,7 @@ DOM 元素示例：`{ "elementId":"E001", "tagName":"input", "type":"text", "rol
 | GET | `/runs/{runId}/report` | 任务 ID | `{run,summary,generatedAt,steps}`；执行中为 409 | 真实结果报告 |
 | GET | `/runs/{runId}/screenshots/{name}` | 由报告给出的截图名 | `image/png`；不存在为 404 | 查看失败截图 |
 
-`RunResponse` 为 `{id,projectId,caseId,caseVersion,status,passedCount,failedCount,failureReason,createdAt,startedAt,finishedAt}`，状态 `QUEUED/RUNNING/PASSED/FAILED`。报告 `steps` 每项含 `stepIndex,action,targetElementId,status,durationMs,message,screenshotUrl,createdAt`。浏览器任务最多同时执行 2 个，等待队列最多 8 个；任务使用独立 Playwright、BrowserContext 和页面。执行前重新校验用例、元素映射、URL 白名单；每步重新验证 Locator 唯一性。失败时停止后续步骤、保存截图并生成脱敏报告；服务重启后的未完成任务标为失败。报告计数由服务端真实执行产生。
+`RunResponse` 为 `{id,projectId,caseId,caseVersion,status,passedCount,failedCount,failureReason,createdAt,startedAt,finishedAt}`，状态 `QUEUED/RUNNING/PASSED/FAILED`。`passedCount/failedCount` 仅统计已完成的步骤；浏览器启动失败或服务中断会使任务状态为 `FAILED`，但不虚增失败步骤。报告 `steps` 每项含 `stepIndex,action,targetElementId,status,durationMs,message,screenshotUrl,createdAt`。浏览器任务最多同时执行 2 个，等待队列最多 8 个；任务使用独立 Playwright、BrowserContext 和页面。执行前重新校验用例、元素映射、URL 白名单；每步重新验证 Locator 唯一性。步骤失败时停止后续步骤、保存截图并生成脱敏报告；服务重启后的未完成任务标为失败。报告计数由服务端真实执行产生。
 
 ## 5. 状态与边界
 

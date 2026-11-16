@@ -14,6 +14,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class RunRepository {
@@ -65,11 +66,16 @@ public class RunRepository {
             "WHERE id = ? AND status = 'QUEUED'", id);
     }
 
+    @Transactional
     public void recoverInterrupted() {
         jdbc.update("INSERT INTO test_report(run_id, summary, generated_at) " +
             "SELECT id, '服务重启，任务已中断', UTC_TIMESTAMP(3) FROM test_run " +
             "WHERE status IN ('QUEUED', 'RUNNING') AND id NOT IN (SELECT run_id FROM test_report)");
-        jdbc.update("UPDATE test_run SET status = 'FAILED', failed_count = failed_count + 1, " +
+        jdbc.update("UPDATE test_run SET status = 'FAILED', " +
+            "passed_count = (SELECT COUNT(*) FROM test_step_result WHERE run_id = test_run.id " +
+            "AND status = 'PASSED'), " +
+            "failed_count = (SELECT COUNT(*) FROM test_step_result " +
+            "WHERE run_id = test_run.id AND status = 'FAILED'), " +
             "failure_reason = '服务重启，任务已中断', finished_at = UTC_TIMESTAMP(3) " +
             "WHERE status IN ('QUEUED', 'RUNNING')");
     }
@@ -95,10 +101,11 @@ public class RunRepository {
             }, runId);
     }
 
+    @Transactional
     public void finish(long id, int passed, int failed, String reason, String summary) {
         jdbc.update("UPDATE test_run SET status = ?, passed_count = ?, failed_count = ?, " +
             "failure_reason = ?, finished_at = UTC_TIMESTAMP(3) WHERE id = ?",
-            failed == 0 ? "PASSED" : "FAILED", passed, failed, reason, id);
+            reason == null && failed == 0 ? "PASSED" : "FAILED", passed, failed, reason, id);
         jdbc.update("INSERT INTO test_report(run_id, summary, generated_at) " +
             "VALUES (?, ?, UTC_TIMESTAMP(3))", id, summary);
     }
