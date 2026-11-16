@@ -55,19 +55,20 @@ DOM 元素示例：`{ "elementId":"E001", "tagName":"input", "type":"text", "rol
 
 所有动作只接受上述字段；`expected` 格式统一为 `{kind,value? / elementId?}`。`value` 的长度、`timeoutMs` 范围、最大步骤数由后端 Schema 限定。每条可执行用例至少有一个实际断言；点击后的 `none` 不构成通过依据。`goto.path` 必须位于项目允许的目标内。
 
-## 4. 执行、报告与截图 API
+## 4. 执行、报告与截图 API（已实现）
 
-| 方法 | 路径 | 请求参数 | 返回核心字段 | 用途 |
+用户已允许暂缓模型配置，先完成真实执行和前后端联调。下列接口使用阶段六至八的实际实现；前述阶段一草案不再作为执行接口契约。
+
+| 方法 | 路径 | 请求 | 返回 | 用途 |
 | --- | --- | --- | --- | --- |
-| POST | `/executions` | body `{caseId}`，仅 `READY` | 202 `{id,projectId,caseId,status:"QUEUED",queuedAt}` | 排队启动真实浏览器任务 |
-| GET | `/executions/{taskId}` | path ID | `{id,projectId,caseId,caseVersion,status,queuedAt,startedAt,finishedAt,errorSummary}` | 轮询状态 |
-| GET | `/executions` | query `projectId?,caseId?,status?,page,size` | 分页任务摘要 | 历史记录 |
-| GET | `/executions/{taskId}/steps` | path ID | `{items:[{id,stepIndex,action,targetElementId,status,startedAt,finishedAt,actualSummary,failureReason,logText,hasScreenshot}]}` | 执行过程与日志 |
-| GET | `/executions/{taskId}/report` | path ID | `{id,taskId,status,totalSteps,passedSteps,failedSteps,skippedSteps,durationMs,summary,generatedAt,steps:[...]}` | 终态报告；未完成返回 409 |
-| GET | `/executions/{taskId}/steps/{stepId}/screenshot` | path IDs | `image/png`，无截图返回 404 | 查看受控失败截图 |
+| POST | `/cases/{caseId}/runs` | 仅状态 `READY` 的用例 | 202 `RunResponse`，`Location` 指向任务 | 提交异步浏览器任务 |
+| GET | `/runs/{runId}` | 任务 ID | `RunResponse` | 轮询状态 |
+| GET | `/projects/{projectId}/runs` | `page,size` | 分页 `RunResponse` | 项目执行历史 |
+| GET | `/runs/{runId}/report` | 任务 ID | `{run,summary,generatedAt,steps}`；执行中为 409 | 真实结果报告 |
+| GET | `/runs/{runId}/screenshots/{name}` | 由报告给出的截图名 | `image/png`；不存在为 404 | 查看失败截图 |
 
-执行器严格按步骤顺序运行。断言失败记 `FAILED`，系统/浏览器异常记任务 `ERROR`，剩余步骤记 `SKIPPED`。报告的计数由真实步骤记录计算，客户端无法传入通过数。前端每 1–2 秒轮询任务，进入终态后停止；具体间隔在联调时调整。
+`RunResponse` 为 `{id,projectId,caseId,caseVersion,status,passedCount,failedCount,failureReason,createdAt,startedAt,finishedAt}`，状态 `QUEUED/RUNNING/PASSED/FAILED`。报告 `steps` 每项含 `stepIndex,action,targetElementId,status,durationMs,message,screenshotUrl,createdAt`。浏览器任务最多同时执行 2 个，等待队列最多 8 个；任务使用独立 Playwright、BrowserContext 和页面。执行前重新校验用例、元素映射、URL 白名单；每步重新验证 Locator 唯一性。失败时停止后续步骤、保存截图并生成脱敏报告；服务重启后的未完成任务标为失败。报告计数由服务端真实执行产生。
 
-## 5. 状态与数据一致性
+## 5. 状态与边界
 
-项目 `ACTIVE/ARCHIVED`；用例 `DRAFT/READY/ARCHIVED`；任务 `QUEUED/RUNNING/PASSED/FAILED/ERROR`；步骤 `PASSED/FAILED/SKIPPED`。生成失败不创建草稿；用例审核前不能执行；用例编辑后回到草稿；已排队任务保存步骤与映射副本。API 不接受前端提交 `status=PASSED`、报告计数或截图路径。此文档是阶段一接口契约，尚未实现或运行接口。
+项目 `ACTIVE/ARCHIVED`，用例 `DRAFT/READY/ARCHIVED`，任务 `QUEUED/RUNNING/PASSED/FAILED`，已执行步骤 `PASSED/FAILED`。未执行的后续步骤不写入步骤表。排队时保存用例完整快照和版本到任务表；执行期间使用该快照。客户端不能提交报告状态和计数。第一版仅绑定本机 `127.0.0.1`；公网部署前需要身份认证等额外工作。真实 AI 生成调用仍待配置与验证。

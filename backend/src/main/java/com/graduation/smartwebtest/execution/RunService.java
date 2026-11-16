@@ -1,0 +1,204 @@
+package com.graduation.smartwebtest.execution;
+
+import com.graduation.smartwebtest.api.ApiException;
+import com.graduation.smartwebtest.casework.CaseResponse;
+import com.graduation.smartwebtest.casework.CaseService;
+import com.graduation.smartwebtest.casework.CaseStepValidator;
+import com.graduation.smartwebtest.casework.TestStep;
+import com.graduation.smartwebtest.project.PageResponse;
+import com.graduation.smartwebtest.project.ProjectResponse;
+import com.graduation.smartwebtest.project.ProjectService;
+import com.graduation.smartwebtest.security.TargetUrlPolicy;
+import com.microsoft.playwright.Browser;
+import com.microsoft.playwright.BrowserContext;
+import com.microsoft.playwright.Page;
+import com.microsoft.playwright.Playwright;
+import com.microsoft.playwright.options.ServiceWorkerPolicy;
+import com.microsoft.playwright.options.WaitUntilState;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+
+@Service
+public class RunService {
+    private final RunRepository repository;
+    private final CaseService cases;
+    private final ProjectService projects;
+    private final CaseStepValidator validator;
+    private final TargetUrlPolicy urlPolicy;
+    private final BrowserActionEngine actions;
+    private final Path screenshotRoot;
+    private final ThreadPoolExecutor workers = new ThreadPoolExecutor(2, 2, 0,
+        TimeUnit.SECONDS, new ArrayBlockingQueue<>(8), runnable -> {
+            Thread thread = new Thread(runnable, "test-run-worker");
+            thread.setDaemon(true);
+            return thread;
+        });
+
+    public RunService(RunRepository repository, CaseService cases, ProjectService projects,
+                      CaseStepValidator validator, TargetUrlPolicy urlPolicy,
+                      BrowserActionEngine actions,
+                      @Value("${app.reports.screenshot-dir:./data/screenshots}") String screenshotDir) {
+        this.repository = repository;
+        this.cases = cases;
+        this.projects = projects;
+        this.validator = validator;
+        this.urlPolicy = urlPolicy;
+        this.actions = actions;
+        this.screenshotRoot = Paths.get(screenshotDir).toAbsolutePath().normalize();
+    }
+
+    public RunResponse start(long caseId) {
+        CaseResponse testCase = cases.get(caseId);
+        if (!"READY".equals(testCase.status())) throw new ApiException(HttpStatus.CONFLICT,
+            "CASE_NOT_READY", "仅审核通过的用例可以执行");
+        ProjectResponse project = projects.get(Long.parseLong(testCase.projectId()));
+        if (!"ACTIVE".equals(project.status())) throw new ApiException(HttpStatus.CONFLICT,
+            "PROJECT_ARCHIVED", "已归档项目不能执行");
+        urlPolicy.validateRequestUrl(testCase.elementMap().pageUrl(), project.baseUrl());
+        validator.validate(testCase.steps(), testCase.elementMap(), project.baseUrl());
+        if (workers.getActiveCount() >= 2 && workers.getQueue().remainingCapacity() == 0) {
+            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RUN_BUSY", "执行队列已满");
+        }
+        long id = repository.queue(testCase);
+        try {
+            workers.execute(() -> execute(id, project, testCase));
+        } catch (RejectedExecutionException exception) {
+            repository.finish(id, 0, 1, "执行队列已满", "任务未启动：执行队列已满");
+        }
+        return get(id);
+    }
+
+    public RunResponse get(long id) {
+        return repository.find(id).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
+            "RUN_NOT_FOUND", "执行任务不存在"));
+    }
+
+    public PageResponse<RunResponse> list(long projectId, int page, int size) {
+        projects.get(projectId);
+        if (page < 1 || page > 10000 || size < 1 || size > 100) throw new ApiException(
+            HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "分页参数超出范围");
+        return repository.list(projectId, page, size);
+    }
+
+    public ReportResponse report(long id) {
+        RunResponse run = get(id);
+        if (run.finishedAt() == null) throw new ApiException(HttpStatus.CONFLICT,
+            "RUN_NOT_FINISHED", "任务尚未完成");
+        return repository.report(id).orElseThrow(() -> new ApiException(
+            HttpStatus.NOT_FOUND, "REPORT_NOT_FOUND", "报告不存在"));
+    }
+
+    public byte[] screenshot(long runId, String name) {
+        get(runId);
+        if (!name.matches("step-[1-9][0-9]?\\.png") || repository.steps(runId).stream()
+            .noneMatch(step -> ("/api/v1/runs/" + runId + "/screenshots/" + name)
+                .equals(step.screenshotUrl()))) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "SCREENSHOT_NOT_FOUND", "截图不存在");
+        }
+        Path path = screenshotRoot.resolve(Long.toString(runId)).resolve(name).normalize();
+        if (!path.startsWith(screenshotRoot)) throw new ApiException(HttpStatus.NOT_FOUND,
+            "SCREENSHOT_NOT_FOUND", "截图不存在");
+        try {
+            return Files.readAllBytes(path);
+        } catch (IOException exception) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "SCREENSHOT_NOT_FOUND", "截图不存在");
+        }
+    }
+
+    private void execute(long id, ProjectResponse project, CaseResponse testCase) {
+        repository.start(id);
+        int passed = 0;
+        int failed = 0;
+        String failure = null;
+        Page page = null;
+        try (Playwright playwright = Playwright.create()) {
+            Browser browser = playwright.chromium().launch();
+            try {
+                BrowserContext context = browser.newContext(new Browser.NewContextOptions()
+                    .setServiceWorkers(ServiceWorkerPolicy.BLOCK).setAcceptDownloads(false));
+                try {
+                    context.route("**/*", route -> {
+                        try {
+                            urlPolicy.validateRequestUrl(route.request().url(), project.baseUrl());
+                            route.resume();
+                        } catch (RuntimeException exception) {
+                            route.abort();
+                        }
+                    });
+                    page = context.newPage();
+                    page.setDefaultTimeout(5000);
+                    page.navigate(urlPolicy.validatePagePath(project.baseUrl(), testCase.pagePath()),
+                        new Page.NavigateOptions().setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
+                            .setTimeout(15_000));
+                    for (int index = 0; index < testCase.steps().size(); index++) {
+                        TestStep step = testCase.steps().get(index);
+                        long started = System.nanoTime();
+                        try {
+                            actions.execute(page, step, testCase.elementMap(), project.baseUrl());
+                            passed++;
+                            repository.addStep(id, index + 1, step.action(), step.targetElementId(),
+                                "PASSED", elapsed(started), "浏览器操作与断言通过", null);
+                        } catch (RuntimeException | AssertionError exception) {
+                            failed++;
+                            failure = "第 " + (index + 1) + " 步 " + step.action() + " 失败：" +
+                                safeReason(exception);
+                            String screenshot = capture(page, id, index + 1);
+                            repository.addStep(id, index + 1, step.action(), step.targetElementId(),
+                                "FAILED", elapsed(started), failure, screenshot);
+                            break;
+                        }
+                    }
+                } finally { context.close(); }
+            } finally { browser.close(); }
+        } catch (RuntimeException exception) {
+            failed++;
+            failure = "浏览器启动或页面加载失败：" + safeReason(exception);
+        } finally {
+            String summary = failed == 0 ? "全部 " + passed + " 个步骤通过" :
+                passed + " 个步骤通过，" + failed + " 个失败；" + failure;
+            repository.finish(id, passed, failed, failure, summary);
+        }
+    }
+
+    private String capture(Page page, long runId, int index) {
+        String name = "step-" + index + ".png";
+        try {
+            Path dir = screenshotRoot.resolve(Long.toString(runId));
+            Files.createDirectories(dir);
+            page.screenshot(new Page.ScreenshotOptions().setPath(dir.resolve(name)).setFullPage(true));
+            return name;
+        } catch (RuntimeException | IOException exception) {
+            return null;
+        }
+    }
+
+    private static String safeReason(Throwable exception) {
+        if (exception instanceof AssertionError) return "断言与实际页面不符";
+        if (exception instanceof IllegalStateException && exception.getMessage() != null &&
+            exception.getMessage().startsWith("元素定位失效")) return exception.getMessage();
+        if (exception instanceof IllegalStateException && exception.getMessage() != null &&
+            exception.getMessage().startsWith("测试凭证未配置")) return exception.getMessage();
+        return "浏览器操作未完成或页面元素不可用";
+    }
+
+    private static long elapsed(long started) {
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+    }
+
+    @PostConstruct
+    public void recoverInterrupted() { repository.recoverInterrupted(); }
+
+    @PreDestroy
+    public void stop() { workers.shutdown(); }
+}

@@ -12,6 +12,8 @@ dist/
 target/
 reports/
 screenshots/
+data/
+ui-review*.png
 *.log
 .idea/
 .vscode/

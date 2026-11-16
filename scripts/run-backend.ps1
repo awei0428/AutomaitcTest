@@ -6,7 +6,7 @@ if (-not (Test-Path -LiteralPath $secretPath)) {
 }
 
 foreach ($line in Get-Content -LiteralPath $secretPath) {
-    if ($line -match '^(DB_USERNAME|DB_PASSWORD|AI_BASE_URL|AI_MODEL|AI_API_KEY)=(.*)$') {
+    if ($line -match '^(DB_USERNAME|DB_PASSWORD|AI_BASE_URL|AI_MODEL|AI_API_KEY|TEST_SECRET_[A-Z0-9_]{1,48})=(.*)$') {
         [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
     }
 }

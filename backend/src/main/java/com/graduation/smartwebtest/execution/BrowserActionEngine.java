@@ -1,0 +1,143 @@
+package com.graduation.smartwebtest.execution;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.graduation.smartwebtest.casework.TestStep;
+import com.graduation.smartwebtest.dom.DomElement;
+import com.graduation.smartwebtest.dom.DomScanResponse;
+import com.graduation.smartwebtest.dom.LocatorCandidate;
+import com.graduation.smartwebtest.security.TargetUrlPolicy;
+import com.microsoft.playwright.Locator;
+import com.microsoft.playwright.Page;
+import com.microsoft.playwright.options.AriaRole;
+import com.microsoft.playwright.options.WaitForSelectorState;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.springframework.stereotype.Component;
+
+@Component
+public class BrowserActionEngine {
+    private final TargetUrlPolicy urlPolicy;
+
+    public BrowserActionEngine(TargetUrlPolicy urlPolicy) { this.urlPolicy = urlPolicy; }
+
+    public void execute(Page page, TestStep step, DomScanResponse snapshot, String baseUrl) {
+        Map<String, DomElement> elements = snapshot.elements().stream()
+            .collect(Collectors.toMap(DomElement::elementId, Function.identity()));
+        Locator target = step.targetElementId() == null ? null : locate(page,
+            elements.get(step.targetElementId()), "waitForVisible".equals(step.action()));
+        JsonNode params = step.params();
+        switch (step.action()) {
+            case "goto" -> page.navigate(urlPolicy.validatePagePath(baseUrl, params.get("path").asText()),
+                new Page.NavigateOptions().setTimeout(15_000));
+            case "click" -> target.click();
+            case "fill" -> target.fill(value(params));
+            case "clear" -> target.clear();
+            case "selectOption" -> target.selectOption(params.get("value").asText());
+            case "check" -> target.check();
+            case "uncheck" -> target.uncheck();
+            case "assertText" -> assertText(page, target, params.get("value").asText(),
+                params.get("match").asText());
+            case "assertVisible" -> target.waitFor(new Locator.WaitForOptions()
+                .setState(WaitForSelectorState.VISIBLE).setTimeout(5000));
+            case "assertUrlContains" -> assertUrl(page, params.get("value").asText());
+            case "waitForVisible" -> {
+                target.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE)
+                    .setTimeout(params.has("timeoutMs") ? params.get("timeoutMs").asInt() : 5000));
+                locate(page, elements.get(step.targetElementId()));
+            }
+            default -> throw new IllegalStateException("不支持的测试动作");
+        }
+        assertExpected(page, target, step.expected(), elements);
+        urlPolicy.validateRequestUrl(page.url(), baseUrl);
+    }
+
+    private Locator locate(Page page, DomElement element) { return locate(page, element, false); }
+
+    private Locator locate(Page page, DomElement element, boolean allowAbsent) {
+        if (element == null) throw new IllegalStateException("快照元素不存在");
+        for (LocatorCandidate candidate : element.locatorCandidates()) {
+            if (!Boolean.TRUE.equals(candidate.verifiedUnique())) continue;
+            try {
+                Locator locator = switch (candidate.strategy()) {
+                    case "testId" -> page.getByTestId(candidate.value());
+                    case "role" -> page.getByRole(AriaRole.valueOf(candidate.value()
+                        .toUpperCase(Locale.ROOT)), new Page.GetByRoleOptions()
+                        .setName(candidate.name()).setExact(true));
+                    case "label" -> page.getByLabel(candidate.value(),
+                        new Page.GetByLabelOptions().setExact(true));
+                    case "placeholder" -> page.getByPlaceholder(candidate.value(),
+                        new Page.GetByPlaceholderOptions().setExact(true));
+                    case "id" -> page.locator("[id=\"" + cssString(candidate.value()) + "\"]");
+                    case "name" -> page.locator("[name=\"" + cssString(candidate.value()) + "\"]");
+                    case "css" -> page.locator(candidate.value());
+                    default -> null;
+                };
+                if (locator == null) continue;
+                int count = locator.count();
+                if (allowAbsent && count == 0) return locator;
+                if (count == 1 && element.tagName().equalsIgnoreCase(
+                    (String) locator.evaluate("el => el.tagName"))) {
+                    return locator;
+                }
+            } catch (RuntimeException ignored) {
+                // A dynamic page may invalidate one candidate; try the next verified candidate.
+            }
+        }
+        throw new IllegalStateException("元素定位失效：" + element.elementId());
+    }
+
+    private void assertExpected(Page page, Locator target, JsonNode expected,
+                                Map<String, DomElement> elements) {
+        String kind = expected.get("kind").asText();
+        switch (kind) {
+            case "none" -> { }
+            case "urlContains" -> assertUrl(page, expected.get("value").asText());
+            case "textVisible" -> assertText(page, null, expected.get("value").asText(), "contains");
+            case "elementVisible" -> locate(page, elements.get(expected.get("elementId").asText()))
+                .waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE).setTimeout(5000));
+            case "fieldValue" -> {
+                String actual = target.inputValue();
+                if (!actual.equals(value(expected))) throw new AssertionError("输入框内容与预期不符");
+            }
+            case "checked" -> {
+                if (!target.isChecked()) throw new AssertionError("复选框未勾选");
+            }
+            case "unchecked" -> {
+                if (target.isChecked()) throw new AssertionError("复选框仍被勾选");
+            }
+            default -> throw new IllegalStateException("不支持的断言");
+        }
+    }
+
+    private static void assertText(Page page, Locator scope, String value, String match) {
+        if (scope != null) {
+            scope.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE).setTimeout(5000));
+            String actual = scope.innerText();
+            if ("exact".equals(match) ? !actual.equals(value) : !actual.contains(value)) {
+                throw new AssertionError("元素文本与预期不符");
+            }
+            return;
+        }
+        Locator text = page.getByText(value, new Page.GetByTextOptions()
+            .setExact("exact".equals(match))).first();
+        text.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE).setTimeout(5000));
+    }
+
+    private static void assertUrl(Page page, String value) {
+        if (!page.url().contains(value)) throw new AssertionError("页面 URL 与预期不符");
+    }
+
+    private static String value(JsonNode node) {
+        if (node.has("value")) return node.get("value").asText();
+        String name = node.get("secretRef").asText();
+        String secret = System.getenv(name);
+        if (secret == null) throw new IllegalStateException("测试凭证未配置：" + name);
+        return secret;
+    }
+
+    private static String cssString(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+}
