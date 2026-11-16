@@ -19,6 +19,7 @@
 9. [阶段五实施记录](docs/09-阶段五实施记录.md)
 10. [前后端与执行功能实施记录](docs/10-前后端与执行功能实施记录.md)
 11. [系统测试与演示指南](docs/11-系统测试与演示指南.md)
+12. [一键启动说明](docs/12-一键启动说明.md)
 
 ## 固定技术栈
 
@@ -31,6 +32,8 @@
 The Internet 的上游源码单独检出在 `D:\Codex-items\the-internet-demo`，固定构建提交 `dd692f41b39503a8355693d6ce1c49a67955f19b`，**不属于本平台仓库**。Docker 镜像 `the-internet:dd692f4`，容器 `the-internet-demo`，仅绑定本机 `127.0.0.1:5000`。访问 [http://localhost:5000](http://localhost:5000)。重新开机后如容器未运行，执行 `docker start the-internet-demo`。完整构建及验证记录见[阶段二实施记录](docs/06-阶段二实施记录.md)。
 
 ## 当前工程启动与验证
+
+本机 Windows 环境可直接双击项目根目录的 `start.cmd`。脚本会检查 Java 17、Maven、Node.js、npm、Docker，启动本地 MySQL 和 The Internet 容器，按需安装项目依赖与 Playwright Chromium，在后台启动前后端、等待健康检查，并打开平台页面。再次运行会复用已启动的本项目服务；日志和 PID 文件保存在 Git 忽略的 `data/runtime/`。命令行验证可用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-all.ps1 -NoBrowser`。详见[一键启动说明](docs/12-一键启动说明.md)。
 
 先安装并启动 Docker Desktop，确保 The Internet 容器可用。项目 MySQL 使用独立容器，绑定本机 3307，不更改已有的 3306 服务。首次使用阶段四扫描功能前，进入 `backend/` 安装 Playwright 的 Chromium：
 

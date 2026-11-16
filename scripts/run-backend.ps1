@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $secretPath = Join-Path $projectRoot '.env.local'
 if (-not (Test-Path -LiteralPath $secretPath)) {

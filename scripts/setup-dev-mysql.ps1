@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $secretPath = Join-Path $projectRoot '.env.local'
 $container = docker ps -a --filter 'name=^/smart-web-test-mysql$' --format '{{.Names}}'
@@ -14,14 +14,15 @@ if (-not (Test-Path -LiteralPath $secretPath) -and
 if (-not (Test-Path -LiteralPath $secretPath)) {
     $appPassword = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)).TrimEnd('=').Replace('+', '-').Replace('/', '_')
     $rootPassword = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)).TrimEnd('=').Replace('+', '-').Replace('/', '_')
-    @(
+    $secretLines = @(
         "MYSQL_ROOT_PASSWORD=$rootPassword"
         'MYSQL_DATABASE=smart_web_test'
         'MYSQL_USER=smart_test'
         "MYSQL_PASSWORD=$appPassword"
         'DB_USERNAME=smart_test'
         "DB_PASSWORD=$appPassword"
-    ) | Set-Content -LiteralPath $secretPath -Encoding utf8NoBOM
+    )
+    [IO.File]::WriteAllLines($secretPath, $secretLines, (New-Object System.Text.UTF8Encoding($false)))
     Write-Output '已创建本地凭据文件 .env.local（Git 忽略）'
 }
 
