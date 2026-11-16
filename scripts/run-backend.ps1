@@ -10,6 +10,7 @@ foreach ($line in Get-Content -LiteralPath $secretPath) {
         [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
     }
 }
+$env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = '1'
 
 Push-Location (Join-Path $projectRoot 'backend')
 try {

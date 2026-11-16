@@ -49,6 +49,37 @@ public class TargetUrlPolicy {
         return origin;
     }
 
+    public String validatePagePath(String baseUrl, String pagePath) {
+        String origin = validateBaseUrl(baseUrl);
+        if (pagePath == null || pagePath.isBlank() || pagePath.length() > 512 ||
+            !pagePath.startsWith("/") || pagePath.contains("//") || pagePath.contains("..") ||
+            Arrays.stream(pagePath.split("/")).anyMatch(segment -> segment.equals(".")) ||
+            !pagePath.matches("/[A-Za-z0-9/_\\-.]*")) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "页面路径不合法");
+        }
+        return origin + pagePath;
+    }
+
+    public void validateRequestUrl(String requestUrl, String projectBaseUrl) {
+        try {
+            if (requestUrl == null || requestUrl.length() > 2048 || requestUrl.indexOf('\\') >= 0) {
+                throw forbidden();
+            }
+            URI uri = new URI(requestUrl);
+            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+            String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
+            if ((!scheme.equals("http") && !scheme.equals("https")) || host.isBlank() ||
+                uri.getRawUserInfo() != null) throw forbidden();
+            int port = uri.getPort();
+            if (port == -1) port = scheme.equals("https") ? 443 : 80;
+            String formattedHost = host.contains(":") ? "[" + host + "]" : host;
+            String origin = scheme + "://" + formattedHost + ":" + port;
+            if (!origin.equals(validateBaseUrl(projectBaseUrl))) throw forbidden();
+        } catch (URISyntaxException exception) {
+            throw forbidden();
+        }
+    }
+
     private static String parseOrigin(String rawUrl, boolean configuration) {
         if (rawUrl == null || rawUrl.isBlank() || rawUrl.length() > 512 ||
             rawUrl.chars().anyMatch(ch -> Character.isWhitespace(ch) || Character.isISOControl(ch) || ch == '\\')) {

@@ -89,6 +89,19 @@ public class ProjectRepository {
             "WHERE id = ? AND status = 'ACTIVE'", id);
     }
 
+    public int saveDomSnapshot(long id, String pagePath, String snapshotJson) {
+        return jdbc.update("UPDATE test_project SET dom_page_path = ?, dom_snapshot = ?, " +
+            "dom_scanned_at = UTC_TIMESTAMP(3), updated_at = UTC_TIMESTAMP(3) " +
+            "WHERE id = ? AND status = 'ACTIVE'", pagePath, snapshotJson, id);
+    }
+
+    public Optional<String> findDomSnapshot(long id) {
+        return jdbc.query("SELECT dom_snapshot FROM test_project WHERE id = ?", rs -> {
+            if (!rs.next()) return Optional.empty();
+            return Optional.ofNullable(rs.getString(1));
+        }, id);
+    }
+
     private static java.time.Instant toInstant(LocalDateTime value) {
         return value == null ? null : value.toInstant(ZoneOffset.UTC);
     }

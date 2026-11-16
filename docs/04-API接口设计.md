@@ -8,7 +8,7 @@
 
 ## 2. 项目与 DOM API
 
-基础工程已实现 `GET /api/v1/health`，返回 `{ "status": "UP" }`，用于前后端联通检查。阶段三已实现并真实验证下表中的项目创建、列表、详情、修改和归档 API；DOM API 尚未实现。当前项目 ID 以字符串返回，时间为 UTC ISO 8601。
+基础工程已实现 `GET /api/v1/health`，返回 `{ "status": "UP" }`，用于前后端联通检查。阶段三已实现并真实验证下表中的项目创建、列表、详情、修改和归档 API；阶段四已实现 DOM 扫描与快照 API。当前项目 ID 以字符串返回，时间为 UTC ISO 8601。
 
 | 方法 | 路径 | 请求参数 | 返回核心字段 | 用途 |
 | --- | --- | --- | --- | --- |
@@ -17,12 +17,12 @@
 | GET | `/projects/{projectId}` | path ID | 项目详情，含最近扫描摘要 `domPagePath,domScannedAt` | 查看项目 |
 | PUT | `/projects/{projectId}` | body `{name,description?,baseUrl}` | 更新后的项目 | 修改；变更 URL 后清除最近 DOM 快照，旧用例不可自动复用 |
 | DELETE | `/projects/{projectId}` | path ID | 200 完整项目详情，`status:"ARCHIVED"` | 归档，不删历史 |
-| POST | `/projects/{projectId}/dom-scans` | body `{pagePath}` | 200 `{pageUrl,pagePath,scannedAt,elements,truncated,totalElements}` | 真实浏览器扫描并保存最新快照 |
+| POST | `/projects/{projectId}/dom-scans` | body `{pagePath}` | 200 `{pageUrl,pagePath,scannedAt,elements,truncated,totalElements,blockedRequests}` | 真实浏览器扫描并保存最新快照 |
 | GET | `/projects/{projectId}/dom-snapshot` | path ID | 最近扫描响应；未扫描返回 404 | 查看元素列表 |
 
 `pagePath` 必须以 `/` 开头，不能含协议、主机、反斜杠或 `..` 路径穿越；与基础 URL 合成后再次执行访问策略。项目改 URL 后，旧用例标记需要重新审核；执行器拒绝其 URL 与当前项目不一致的历史映射。
 
-DOM 元素示例：`{ "elementId":"E001", "tagName":"input", "type":"text", "role":"textbox", "id":"username", "name":"username", "placeholder":null, "ariaLabel":null, "label":"Username", "text":"", "locatorCandidates":[{"strategy":"label","value":"Username"}] }`。`elements` 默认最多 200 条；响应中的定位信息只是审核信息，后端执行仍以保存的映射和运行期校验为准。
+DOM 元素示例：`{ "elementId":"E001", "tagName":"input", "type":"text", "role":"textbox", "id":"username", "name":"username", "placeholder":null, "ariaLabel":null, "label":"Username", "text":null, "locatorCandidates":[{"strategy":"label","value":"Username","name":null,"verifiedUnique":true}] }`。`elements` 默认最多 200 条；元素还含同源 `href` 和限长 `options`。`blockedRequests` 是浏览器拦截的非白名单请求数。响应中的定位信息只是审核信息，后端执行仍以保存的映射和运行期校验为准。
 
 ## 3. 用例 API
 
