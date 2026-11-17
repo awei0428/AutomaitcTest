@@ -7,7 +7,8 @@ export type TestCase = { id: string; projectId: string; title: string; requireme
 export type CaseSummary = Pick<TestCase, 'id' | 'projectId' | 'title' | 'pagePath' | 'source' | 'status' | 'version' | 'updatedAt'>;
 export type Run = { id: string; projectId: string; caseId: string; caseVersion: number; status: string; passedCount: number; failedCount: number; failureReason: string | null; createdAt: string; startedAt: string | null; finishedAt: string | null };
 export type StepResult = { stepIndex: number; action: string; targetElementId: string | null; status: string; durationMs: number; message: string; screenshotUrl: string | null; createdAt: string };
-export type Report = { run: Run; summary: string; generatedAt: string; steps: StepResult[] };
+export type Report = { run: Run; summary: string; generatedAt: string; steps: StepResult[]; aiAnalysis: string | null; analysisStatus: string };
+export type Settings = { aiBaseUrl: string; aiModel: string; apiKeyConfigured: boolean; visionEnabled: boolean; maxCases: number; autoAiReport: boolean; reportTitle: string; allowedTargets: string; allowedAiHosts: string; browser: string; runConcurrency: number; scanConcurrency: number; defaultTimeoutMs: number };
 export class ApiError extends Error { constructor(public status: number, public code: string, message: string) { super(message); } }
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api/v1${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } });

@@ -1,6 +1,12 @@
 ﻿$ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $secretPath = Join-Path $projectRoot '.env.local'
+function New-RandomBytes([int]$count) {
+    $bytes = New-Object byte[] $count
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    return $bytes
+}
 $container = docker ps -a --filter 'name=^/smart-web-test-mysql$' --format '{{.Names}}'
 if ($LASTEXITCODE -ne 0) { throw 'Docker 不可用' }
 $volume = docker volume ls --filter 'name=^smart-web-test-mysql-data$' --format '{{.Name}}'
@@ -12,8 +18,8 @@ if (-not (Test-Path -LiteralPath $secretPath) -and
 }
 
 if (-not (Test-Path -LiteralPath $secretPath)) {
-    $appPassword = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)).TrimEnd('=').Replace('+', '-').Replace('/', '_')
-    $rootPassword = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+    $appPassword = [Convert]::ToBase64String((New-RandomBytes 24)).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+    $rootPassword = [Convert]::ToBase64String((New-RandomBytes 24)).TrimEnd('=').Replace('+', '-').Replace('/', '_')
     $secretLines = @(
         "MYSQL_ROOT_PASSWORD=$rootPassword"
         'MYSQL_DATABASE=smart_web_test'
@@ -24,6 +30,19 @@ if (-not (Test-Path -LiteralPath $secretPath)) {
     )
     [IO.File]::WriteAllLines($secretPath, $secretLines, (New-Object System.Text.UTF8Encoding($false)))
     Write-Output '已创建本地凭据文件 .env.local（Git 忽略）'
+}
+
+$existingLines = [IO.File]::ReadAllLines($secretPath)
+$additionalLines = @()
+if (-not ($existingLines | Where-Object { $_ -match '^APP_SETTINGS_KEY=' })) {
+    $additionalLines += 'APP_SETTINGS_KEY=' + [Convert]::ToBase64String((New-RandomBytes 32))
+}
+if (-not ($existingLines | Where-Object { $_ -match '^MCP_TOKEN=' })) {
+    $additionalLines += 'MCP_TOKEN=' + [Convert]::ToBase64String((New-RandomBytes 32)).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+}
+if ($additionalLines.Count -gt 0) {
+    [IO.File]::WriteAllLines($secretPath, @($existingLines) + $additionalLines, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Output '已补齐本地设置加密密钥与 MCP 访问令牌（Git 忽略）'
 }
 
 if ($container -eq 'smart-web-test-mysql') {

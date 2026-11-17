@@ -37,6 +37,7 @@ public class RunService {
     private final CaseStepValidator validator;
     private final TargetUrlPolicy urlPolicy;
     private final BrowserActionEngine actions;
+    private final ReportAnalysisService reportAnalysis;
     private final Path screenshotRoot;
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(2, 2, 0,
         TimeUnit.SECONDS, new ArrayBlockingQueue<>(8), runnable -> {
@@ -47,7 +48,7 @@ public class RunService {
 
     public RunService(RunRepository repository, CaseService cases, ProjectService projects,
                       CaseStepValidator validator, TargetUrlPolicy urlPolicy,
-                      BrowserActionEngine actions,
+                      BrowserActionEngine actions, ReportAnalysisService reportAnalysis,
                       @Value("${app.reports.screenshot-dir:./data/screenshots}") String screenshotDir) {
         this.repository = repository;
         this.cases = cases;
@@ -55,6 +56,7 @@ public class RunService {
         this.validator = validator;
         this.urlPolicy = urlPolicy;
         this.actions = actions;
+        this.reportAnalysis = reportAnalysis;
         this.screenshotRoot = Paths.get(screenshotDir).toAbsolutePath().normalize();
     }
 
@@ -167,6 +169,7 @@ public class RunService {
             String summary = failure == null ? "全部 " + passed + " 个步骤通过" :
                 passed + " 个步骤通过，" + failed + " 个步骤失败；" + failure;
             repository.finish(id, passed, failed, failure, summary);
+            reportAnalysis.afterRun(id);
         }
     }
 

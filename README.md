@@ -1,6 +1,6 @@
 # 基于大语言模型与 DOM 结构分析的 Web 应用智能自动化测试系统
 
-当前状态：**阶段一至四已完成；阶段五的真实 AI 调用待验证；按用户调整的顺序，阶段六至八的手工用例执行、前端联调与基础报告已通过本地真实浏览器验证；阶段九的单机系统测试与演示指南已完成，公网安全和毕业材料仍待处理。尚未发布正式版本。**
+当前状态：**阶段一至四已完成；阶段五的真实 AI 调用待验证；阶段六至八的浏览器执行、前端联调与报告已通过本地验证；新增设置页、MCP 只读工具、多模态输入链路、AI 报告分析与 MD/Word/PDF 导出已完成本机接口和浏览器验收。真实模型效果、公网安全和毕业材料仍待处理。尚未发布正式版本。**
 
 本仓库用于毕业设计项目。平台与被测网站是两个独立应用；第一版计划以本地部署的 [The Internet](https://github.com/saucelabs/the-internet) 作为被测对象，上游源码不纳入本仓库，也不修改上游代码。
 
@@ -21,12 +21,13 @@
 11. [系统测试与演示指南](docs/11-系统测试与演示指南.md)
 12. [一键启动说明](docs/12-一键启动说明.md)
 13. [双主题工作台设计](docs/13-双主题工作台设计.md)
+14. [设置与智能分析报告实施记录](docs/14-设置与智能分析报告实施记录.md)
 
 ## 固定技术栈
 
 前端 React、TypeScript、Vite、Ant Design；后端 Java 17、Spring Boot 3、Maven；MySQL 8.0；Playwright Java + Chromium；可配置 OpenAI 兼容大模型 API；Git。
 
-当前已落地 `frontend/` 的 React + TypeScript + Vite + Ant Design 工作台，以及 `backend/` 的 Java 17 + Spring Boot 3 + Maven、Spring JDBC、Flyway、MySQL 8.0 项目管理、用例管理、浏览器扫描、异步执行、报告模块。OpenAI 兼容客户端已实现，但缺少真实 API 配置与调用验证。
+当前已落地 `frontend/` 的 React + TypeScript + Vite + Ant Design 工作台，以及 `backend/` 的 Java 17 + Spring Boot 3 + Maven、Spring JDBC、Flyway、MySQL 8.0 项目管理、用例管理、浏览器扫描、异步执行、设置、MCP 只读工具和报告模块。OpenAI 兼容客户端支持可选页面截图；Apache POI 与 PDFBox 用于 Word/PDF 导出。缺少真实模型 API 配置与调用验证。
 
 ## 被测网站
 
@@ -62,9 +63,9 @@ npm run dev
 
 前端默认使用 `http://127.0.0.1:5173`，若端口被占用 Vite 会显示实际端口。开发服务器把 `/api` 转发到后端。选择项目、扫描页面、编写手工用例、保存、审核并执行，然后在“执行记录”查看真实报告。失败截图保存在本机 `backend/data/screenshots/`，已被 Git 忽略。接口见 [API 设计](docs/04-API接口设计.md)。
 
-前端提供深色与浅色两套界面，顶部主题按钮可切换，浏览器会记住选择。视觉依据及验证见[双主题工作台设计](docs/13-双主题工作台设计.md)。
+前端提供深色与浅色两套界面，顶部主题按钮可切换，浏览器会记住选择。设置页可配置模型基址、模型名与 API Key；Key 使用本机密钥加密，不在查询接口中回显。配置模型后，“测试用例”可用结构化 DOM 和可选页面截图生成待审核草稿；“执行记录”提供事实报告、AI 分析、临时编辑和 MD/Word/PDF 导出。MCP Agent 可通过本机 `/mcp` 使用只读工具。详见[双主题工作台设计](docs/13-双主题工作台设计.md)与[设置与智能分析报告实施记录](docs/14-设置与智能分析报告实施记录.md)。
 
-阶段五的手工用例、编辑和审核 API 已可用。若要调用真实大模型，在**仅供本机使用且 Git 忽略的** `.env.local` 中增加 `AI_BASE_URL`（例如兼容接口的 `/v1` 基址）、`AI_MODEL`、`AI_API_KEY` 三项，并重启后端。不要在聊天、截图或仓库中分享 Key。未配置时生成 API 返回 `503 AI_NOT_CONFIGURED`，不会创建伪用例。
+阶段五的手工用例、编辑和审核 API 已可用。若要调用真实大模型，可在设置页填入白名单内的兼容接口基址、模型名和 API Key；其他供应商主机须先在**仅供本机使用且 Git 忽略的** `.env.local` 中加入 `AI_ALLOWED_HOSTS` 并重启后端。也可继续通过本机环境变量提供 `AI_BASE_URL`、`AI_MODEL`、`AI_API_KEY`。不要在聊天、截图或仓库中分享 Key。未配置时生成 API 返回 `503 AI_NOT_CONFIGURED`，不会创建伪用例。
 
 登录类用例的密码输入框使用 `TEST_SECRET_` 开头的环境变量引用。可在本机 `.env.local` 配置实际变量并重启后端；用例步骤只保存变量名，不保存密码。截图可能包含被测页面显示的敏感内容，仅保存在本机并已忽略提交。
 
@@ -74,6 +75,6 @@ npm run dev
 
 ## 源码与密钥
 
-`backend/src/main/java` 是后端入口、项目、DOM、用例、执行和 URL 策略；`backend/src/main/resources/db/migration` 是数据库迁移，`schema/` 是模型输出 JSON Schema；`frontend/src` 是前端入口、接口类型、步骤编辑器与工作台；`scripts/` 是本地开发启动脚本；`docs/` 是设计和实施记录。阅读顺序：先读设计与阶段记录，再读 `backend/pom.xml`、`SmartWebTestApplication.java`、数据库迁移、`project/`、`security/`、`dom/`、`casework/`、`execution/`，最后读 `frontend/package.json`、`src/api.ts`、`src/StepEditor.tsx`、`src/App.tsx` 和 `src/style.css`。API Key、数据库密码、登录凭证等仅由环境变量或本地忽略的配置文件提供，不提交到 Git。
+`backend/src/main/java` 是后端入口、项目、DOM、用例、执行、设置、MCP 和 URL 策略；`backend/src/main/resources/db/migration` 是数据库迁移，`schema/` 是模型输出 JSON Schema；`frontend/src` 是前端入口、接口类型、步骤编辑器与工作台；`scripts/` 是本地开发启动脚本；`docs/` 是设计和实施记录。阅读顺序：先读设计与阶段记录，再读 `backend/pom.xml`、`SmartWebTestApplication.java`、数据库迁移、`project/`、`security/`、`dom/`、`settings/`、`casework/`、`execution/`、`mcp/`，最后读 `frontend/package.json`、`src/api.ts`、`src/StepEditor.tsx`、`src/App.tsx` 和 `src/style.css`。API Key、数据库密码、登录凭证等仅由环境变量或本地忽略的配置文件提供，不提交到 Git。
 
 私有源码仓库：[awei0428/AutomaitcTest](https://github.com/awei0428/AutomaitcTest)。每个经过验证的稳定检查点提交并推送；提交记录是版本依据，不把未完成阶段称作正式发布。

@@ -7,6 +7,7 @@ import com.graduation.smartwebtest.project.PageResponse;
 import com.graduation.smartwebtest.project.ProjectResponse;
 import com.graduation.smartwebtest.project.ProjectService;
 import com.graduation.smartwebtest.security.TargetUrlPolicy;
+import com.graduation.smartwebtest.settings.SettingsService;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -24,11 +25,12 @@ public class CaseService {
     private final OpenAiCompatibleClient aiClient;
     private final TargetUrlPolicy targetUrlPolicy;
     private final TransactionTemplate transactions;
+    private final SettingsService settings;
 
     public CaseService(CaseRepository repository, ProjectService projectService, DomScanService domScanService,
                        CaseStepValidator validator, CaseGenerationParser parser,
                        OpenAiCompatibleClient aiClient, TargetUrlPolicy targetUrlPolicy,
-                       TransactionTemplate transactions) {
+                       TransactionTemplate transactions, SettingsService settings) {
         this.repository = repository;
         this.projectService = projectService;
         this.domScanService = domScanService;
@@ -37,6 +39,7 @@ public class CaseService {
         this.aiClient = aiClient;
         this.targetUrlPolicy = targetUrlPolicy;
         this.transactions = transactions;
+        this.settings = settings;
     }
 
     @Transactional
@@ -51,14 +54,19 @@ public class CaseService {
 
     public GeneratedCasesResponse generate(long projectId, CaseGenerateRequest request) {
         ProjectResponse project = activeProject(projectId);
-        int maxCases = request.maxCases() == null ? 1 : request.maxCases();
+        SettingsService.AiConfig ai = settings.config();
+        if (!ai.configured()) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
+            "AI_NOT_CONFIGURED", "大模型接口尚未配置");
+        int maxCases = request.maxCases() == null ? ai.maxCases() : request.maxCases();
         if (maxCases < 1 || maxCases > 3) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "maxCases 必须在 1 到 3 之间");
         }
         DomScanResponse snapshot = domScanService.getSnapshot(projectId);
         targetUrlPolicy.validateRequestUrl(snapshot.pageUrl(), project.baseUrl());
         String requirement = requirement(request.requirementText());
-        List<CaseGenerationParser.Draft> drafts = parser.parse(aiClient.generate(requirement, snapshot, maxCases), maxCases);
+        byte[] screenshot = ai.visionEnabled() ? domScanService.captureForAi(projectId, snapshot.pagePath()) : null;
+        List<CaseGenerationParser.Draft> drafts = parser.parse(
+            aiClient.generate(requirement, snapshot, maxCases, screenshot), maxCases);
         for (CaseGenerationParser.Draft draft : drafts) {
             if (!draft.pagePath().equals(snapshot.pagePath())) {
                 throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_MODEL_OUTPUT", "模型页面路径与快照不一致");

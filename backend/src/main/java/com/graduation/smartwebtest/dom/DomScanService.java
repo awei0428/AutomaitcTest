@@ -70,6 +70,38 @@ public class DomScanService {
         }
     }
 
+    public byte[] captureForAi(long projectId, String pagePath) {
+        ProjectResponse project = projectService.get(projectId);
+        String url = targetUrlPolicy.validatePagePath(project.baseUrl(), pagePath);
+        if (!SCAN_SLOTS.tryAcquire()) throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,
+            "SCAN_BUSY", "浏览器扫描任务已满");
+        try (Playwright playwright = Playwright.create()) {
+            Browser browser = playwright.chromium().launch();
+            try {
+                BrowserContext context = browser.newContext(new Browser.NewContextOptions()
+                    .setViewportSize(1280, 720).setServiceWorkers(ServiceWorkerPolicy.BLOCK)
+                    .setAcceptDownloads(false));
+                try {
+                    context.route("**/*", route -> {
+                        try {
+                            targetUrlPolicy.validateRequestUrl(route.request().url(), project.baseUrl());
+                            route.resume();
+                        } catch (RuntimeException error) { route.abort(); }
+                    });
+                    Page page = context.newPage();
+                    page.navigate(url, new Page.NavigateOptions()
+                        .setWaitUntil(WaitUntilState.DOMCONTENTLOADED).setTimeout(15_000));
+                    byte[] image = page.screenshot(new Page.ScreenshotOptions().setFullPage(false));
+                    if (image.length > 1_500_000) throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
+                        "AI_SCREENSHOT_TOO_LARGE", "页面截图过大，请关闭视觉分析");
+                    return image;
+                } finally { context.close(); }
+            } finally { browser.close(); }
+        } catch (PlaywrightException error) {
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "AI_SCREENSHOT_FAILED", "页面截图获取失败");
+        } finally { SCAN_SLOTS.release(); }
+    }
+
     private DomScanResponse scanInOwnBrowser(ProjectResponse project, String pagePath, String pageUrl) {
         try (Playwright playwright = Playwright.create()) {
             Browser browser = playwright.chromium().launch();

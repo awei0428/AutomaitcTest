@@ -72,3 +72,16 @@ DOM 元素示例：`{ "elementId":"E001", "tagName":"input", "type":"text", "rol
 ## 5. 状态与边界
 
 项目 `ACTIVE/ARCHIVED`，用例 `DRAFT/READY/ARCHIVED`，任务 `QUEUED/RUNNING/PASSED/FAILED`，已执行步骤 `PASSED/FAILED`。未执行的后续步骤不写入步骤表。排队时保存用例完整快照和版本到任务表；执行期间使用该快照。客户端不能提交报告状态和计数。第一版仅绑定本机 `127.0.0.1`；公网部署前需要身份认证等额外工作。真实 AI 生成调用仍待配置与验证。
+
+## 6. 设置、MCP 和报告扩展（2026-11-17）
+
+| 方法 | 路径 | 请求 | 返回与用途 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/settings` | 无 | 设置视图，含模型 Key 是否已配置，不返回 Key |
+| PUT | `/api/v1/settings` | `{aiBaseUrl,aiModel,apiKey?,clearApiKey,visionEnabled,maxCases,autoAiReport,reportTitle}` | 更新后设置视图；空 `apiKey` 保留旧值，`clearApiKey:true` 清除 |
+| POST | `/api/v1/settings/verify-ai` | 无 | 使用已保存配置向兼容接口发送最小 JSON 请求，验证连通性；未配置为 503 |
+| POST | `/api/v1/runs/{runId}/report/ai-analysis` | 无 | 完成的报告；调用配置模型生成并保存分析文字 |
+| POST | `/api/v1/runs/{runId}/report/export?format=md|docx|pdf` | `{editedTitle?,editedAnalysis?}` | 下载对应文件；临时修改不回写报告 |
+| POST | `/mcp` | MCP JSON-RPC，带 Bearer 令牌 | `initialize`、`tools/list`、`tools/call` 等；只读 Agent 工具 |
+
+`GET /runs/{runId}/report` 现增加 `aiAnalysis` 和 `analysisStatus`。事实字段 `run`、`summary`、`steps` 仍来自浏览器执行。MCP 端点不使用 `/api/v1` 前缀，令牌在本机 `.env.local` 的 `MCP_TOKEN`，客户端须发送 `Accept: application/json, text/event-stream`。具体配置和安全边界见[设置与智能分析报告实施记录](14-设置与智能分析报告实施记录.md)。

@@ -113,10 +113,16 @@ public class RunRepository {
     public Optional<ReportResponse> report(long id) {
         RunResponse run = find(id).orElse(null);
         if (run == null) return Optional.empty();
-        return jdbc.query("SELECT summary, generated_at FROM test_report WHERE run_id = ?",
+        return jdbc.query("SELECT summary, generated_at, ai_analysis, analysis_status FROM test_report WHERE run_id = ?",
             (rs, row) -> new ReportResponse(run, rs.getString("summary"),
-                time(rs.getObject("generated_at", LocalDateTime.class)), steps(id)), id)
+                time(rs.getObject("generated_at", LocalDateTime.class)), steps(id),
+                rs.getString("ai_analysis"), rs.getString("analysis_status")), id)
             .stream().findFirst();
+    }
+
+    public void updateAnalysis(long runId, String status, String analysis) {
+        jdbc.update("UPDATE test_report SET analysis_status=?, ai_analysis=? WHERE run_id=?",
+            status, analysis, runId);
     }
 
     private static java.time.Instant time(LocalDateTime value) {

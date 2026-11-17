@@ -19,3 +19,10 @@ app:
     base-url: ${AI_BASE_URL:}
     model: ${AI_MODEL:}
     api-key: ${AI_API_KEY:}
+    allowed-hosts: ${AI_ALLOWED_HOSTS:api.openai.com,localhost,127.0.0.1}
+  settings:
+    encryption-key: ${APP_SETTINGS_KEY:}
+  mcp:
+    token: ${MCP_TOKEN:}
+  reports:
+    pdf-font: ${REPORT_PDF_FONT:}
