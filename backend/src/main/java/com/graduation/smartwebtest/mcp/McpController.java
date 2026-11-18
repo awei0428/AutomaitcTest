@@ -42,9 +42,9 @@ public class McpController {
         @RequestHeader(value = "Origin", required = false) String origin,
         @RequestHeader(value = "Host", required = false) String host,
         @RequestHeader(value = "Accept", required = false) String accept) {
-        if (origin != null && !List.of("http://127.0.0.1:8080", "http://localhost:8080").contains(origin))
+        if (origin != null && !List.of("http://127.0.0.1:9000", "http://localhost:9000").contains(origin))
             throw new ApiException(HttpStatus.FORBIDDEN, "MCP_ORIGIN_REJECTED", "MCP 请求来源不允许");
-        if (host == null || !List.of("127.0.0.1:8080", "localhost:8080").contains(host))
+        if (host == null || !List.of("127.0.0.1:9000", "localhost:9000").contains(host))
             throw new ApiException(HttpStatus.FORBIDDEN, "MCP_HOST_REJECTED", "MCP 请求主机不允许");
         if (token.isBlank()) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
             "MCP_NOT_CONFIGURED", "MCP 访问令牌未配置");

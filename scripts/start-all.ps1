@@ -4,8 +4,8 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $runtimeDir = Join-Path $projectRoot 'data/runtime'
 $logDir = Join-Path $runtimeDir 'logs'
-$backendUrl = 'http://127.0.0.1:8080/api/v1/health'
-$frontendUrl = 'http://127.0.0.1:5173'
+$backendUrl = 'http://127.0.0.1:9000/api/v1/health'
+$frontendUrl = 'http://127.0.0.1:4173'
 $targetUrl = 'http://127.0.0.1:5000'
 
 function Require-Command([string]$name) {
@@ -122,27 +122,27 @@ if (-not (Get-ChildItem -LiteralPath $browserCache -Directory -Filter 'chromium-
 }
 
 if (Http-Ready $backendUrl '"status":"UP"') {
-    Assert-ProjectPort 8080 'com.graduation.smartwebtest.SmartWebTestApplication'
-    Write-Host '后端已在运行：127.0.0.1:8080'
+    Assert-ProjectPort 9000 'com.graduation.smartwebtest.SmartWebTestApplication'
+    Write-Host '后端已在运行：127.0.0.1:9000'
 } else {
-    if (Port-Owner 8080) { throw '8080 端口被其他进程占用。请关闭占用进程后重试。' }
+    if (Port-Owner 9000) { throw '9000 端口被其他进程占用。请关闭占用进程后重试。' }
     Start-Worker 'backend' (Join-Path $PSScriptRoot 'run-backend.ps1')
     Wait-Until { Http-Ready $backendUrl '"status":"UP"' } 120 '后端'
-    Write-Host '后端已就绪：127.0.0.1:8080'
+    Write-Host '后端已就绪：127.0.0.1:9000'
 }
 
 if (Http-Ready $frontendUrl '<div id="root"></div>') {
-    Assert-ProjectPort 5173 (Join-Path $projectRoot 'frontend')
-    Write-Host '前端已在运行：127.0.0.1:5173'
+    Assert-ProjectPort 4173 (Join-Path $projectRoot 'frontend')
+    Write-Host '前端已在运行：127.0.0.1:4173'
 } else {
-    if (Port-Owner 5173) { throw '5173 端口被其他进程占用。请关闭占用进程后重试。' }
+    if (Port-Owner 4173) { throw '4173 端口被其他进程占用。请关闭占用进程后重试。' }
     Start-Worker 'frontend' (Join-Path $PSScriptRoot 'run-frontend.ps1')
     Wait-Until { Http-Ready $frontendUrl '<div id="root"></div>' } 60 '前端'
-    Write-Host '前端已就绪：127.0.0.1:5173'
+    Write-Host '前端已就绪：127.0.0.1:4173'
 }
 
 Write-Host ''
-Write-Host '启动完成。平台：http://127.0.0.1:5173'
+Write-Host '启动完成。平台：http://127.0.0.1:4173'
 Write-Host '被测网站：http://127.0.0.1:5000'
 Write-Host "运行日志：$logDir"
 if (-not $NoBrowser) { Start-Process $frontendUrl | Out-Null }
