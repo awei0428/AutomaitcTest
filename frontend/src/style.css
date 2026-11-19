@@ -104,3 +104,8 @@ html[data-theme='light']{--app:#f6f7f9;--rail:#fff;--surface:#fff;--raised:#fff;
 .mcp-prompt { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 .mcp-prompt > .ant-btn { justify-self: start; }
 .case-assistant-drawer .ant-drawer-content-wrapper { max-width: 100vw; }
+.assistant-field { display: grid; gap: 6px; }
+.assistant-field .ant-select { width: 100%; }
+.assistant-login-prep { display: grid; gap: 10px; border-left: 2px solid var(--line); padding-left: 12px; }
+.assistant-login-prep > p { margin: 0; color: var(--soft); }
+.assistant-login-prep > .ant-btn { justify-self: start; }

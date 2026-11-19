@@ -16,7 +16,8 @@ public final class CaseConversation {
 
     public record Request(@NotBlank @Size(max = 512) String pagePath,
                           @NotBlank @Size(max = 2000) String message,
-                          @Size(max = 12) List<@NotNull @Valid Turn> history) {}
+                          @Size(max = 12) List<@NotNull @Valid Turn> history,
+                          @Size(max = 2) List<@NotBlank @Size(max = 512) String> additionalPages) {}
 
     public record Reply(String reply, List<String> suggestions) {}
 

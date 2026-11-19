@@ -57,6 +57,8 @@ public class CaseStepValidator {
                     keys(params, Set.of("path"));
                     String path = text(params, "path", 512);
                     targetUrlPolicy.validatePagePath(baseUrl, path);
+                    if (!snapshot.flowPages().isEmpty() && !snapshot.flowPages().contains(path))
+                        fail("跳转目标不在本用例选定的页面内");
                     expectOneOf(kind, "none", "urlContains");
                 }
                 case "click" -> {

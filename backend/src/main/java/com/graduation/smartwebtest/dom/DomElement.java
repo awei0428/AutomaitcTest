@@ -15,10 +15,23 @@ public record DomElement(
     String text,
     String href,
     List<DomOption> options,
-    List<LocatorCandidate> locatorCandidates
+    List<LocatorCandidate> locatorCandidates,
+    String pagePath
 ) {
+    public DomElement(String elementId, String tagName, String type, String role, String id, String name,
+                      String placeholder, String ariaLabel, String label, String text, String href,
+                      List<DomOption> options, List<LocatorCandidate> locatorCandidates) {
+        this(elementId, tagName, type, role, id, name, placeholder, ariaLabel, label, text, href,
+            options, locatorCandidates, null);
+    }
+
     public DomElement withCandidates(List<LocatorCandidate> candidates) {
         return new DomElement(elementId, tagName, type, role, id, name, placeholder,
-            ariaLabel, label, text, href, options, candidates);
+            ariaLabel, label, text, href, options, candidates, pagePath);
+    }
+
+    public DomElement onPage(String scopedId, String path) {
+        return new DomElement(scopedId, tagName, type, role, id, name, placeholder,
+            ariaLabel, label, text, href, options, locatorCandidates, path);
     }
 }

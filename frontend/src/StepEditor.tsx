@@ -40,7 +40,10 @@ export function fromStep(step: Step): StepDraft {
 
 export function StepEditor({ rows, snapshot, onChange }: { rows: StepDraft[]; snapshot: Snapshot; onChange: (rows: StepDraft[]) => void }) {
   const elements = snapshot.elements.filter(item => item.locatorCandidates.some(candidate => candidate.verifiedUnique));
-  const elementOptions = elements.map(item => ({ value: item.elementId, label: `${item.elementId} · ${item.label || item.text || item.name || item.tagName}` }));
+  const elementOptions = elements.map(item => ({
+    value: item.elementId,
+    label: `${item.elementId} · ${item.label || item.text || item.name || item.tagName}${item.pagePath ? ` · ${item.pagePath}` : ''}`,
+  }));
   const update = (index: number, patch: Partial<StepDraft>) => onChange(rows.map((row, at) => at === index ? { ...row, ...patch } : row));
   return <>
     <div className="editor-steps-heading"><h3>执行步骤</h3><Button onClick={() => onChange([...rows, freshStep()])}>添加步骤</Button></div>

@@ -51,6 +51,8 @@ public class CaseGenerationParser {
                         (target.isTextual() && target.textValue().length() > 16)) invalid("目标元素 ID 格式不合法");
                     if (!step.get("params").isObject() || !step.get("expected").isObject())
                         invalid("步骤参数或预期结果格式不合法");
+                    removeNullFields((com.fasterxml.jackson.databind.node.ObjectNode) step.get("params"));
+                    removeNullFields((com.fasterxml.jackson.databind.node.ObjectNode) step.get("expected"));
                     steps.add(strictJson.treeToValue(step, TestStep.class));
                 }
                 result.add(new Draft(title, pagePath, steps));
@@ -60,6 +62,14 @@ public class CaseGenerationParser {
             invalid("模型输出不是合格的 JSON 用例");
             return List.of();
         }
+    }
+
+    private static void removeNullFields(com.fasterxml.jackson.databind.node.ObjectNode object) {
+        List<String> omitted = new ArrayList<>();
+        object.fields().forEachRemaining(field -> {
+            if (field.getValue().isNull()) omitted.add(field.getKey());
+        });
+        object.remove(omitted);
     }
 
     private static void exactFields(JsonNode node, Set<String> expected) {

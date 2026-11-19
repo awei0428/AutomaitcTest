@@ -143,7 +143,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
   const act = async (name: string, task: () => Promise<void>) => {
     setBusy(name); setNotice('');
     try { await task(); } catch (error) {
-      if (name === 'member-password') messageApi.error(errorText(error));
+      if (name === 'member-password' || name === 'run') messageApi.error(errorText(error));
       else setNotice(errorText(error));
     }
     finally { setBusy(''); }
@@ -455,7 +455,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
       <Input.Password aria-label="新密码" value={resetValue} onChange={event => setResetValue(event.target.value)} placeholder="新密码，至少 10 位" autoComplete="new-password" />
     </Modal>
     <CaseAssistant key={`${projectId}:${assistantSnapshot?.pagePath ?? ''}:${assistantSnapshot?.scannedAt ?? ''}`}
-      open={generateOpen} projectId={projectId} snapshot={assistantSnapshot} configured={aiReady}
+      open={generateOpen} projectId={projectId} snapshot={assistantSnapshot} pages={snapshots} configured={aiReady}
       onClose={() => setGenerateOpen(false)}
       onScan={() => { setGenerateOpen(false); setView('page'); }}
       onSettings={() => { setGenerateOpen(false); setView('settings'); }}
@@ -474,7 +474,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
     </Modal>
     <Modal title={selectedCase ? `用例 #${selectedCase.id}` : '编写测试用例'} open={editorOpen} onCancel={() => setEditorOpen(false)} footer={null} width={980} className="case-modal">
       {!editorSnapshot ? <Empty description="请先扫描页面" /> : <div className="case-editor">
-        <div className="editor-context"><span className="mono">{editorSnapshot.pagePath}</span>{selectedCase && <Status value={selectedCase.status} />}<span>元素映射来自 {when(editorSnapshot.scannedAt)}</span></div>
+        <div className="editor-context"><span className="mono">{editorSnapshot.flowPages?.length ? editorSnapshot.flowPages.join(' → ') : editorSnapshot.pagePath}</span>{selectedCase && <Status value={selectedCase.status} />}<span>起始快照扫描于 {when(editorSnapshot.scannedAt)}</span></div>
         <Form layout="vertical"><Form.Item label="用例标题" required><Input value={draftTitle} onChange={event => setDraftTitle(event.target.value)} maxLength={150} placeholder="例如：登录失败时显示错误提示" /></Form.Item>
           <Form.Item label="测试需求" required><Input.TextArea value={requirement} onChange={event => setRequirement(event.target.value)} rows={2} maxLength={2000} placeholder="描述要验证的用户行为" /></Form.Item></Form>
         <StepEditor rows={draftSteps} snapshot={editorSnapshot} onChange={setDraftSteps} />

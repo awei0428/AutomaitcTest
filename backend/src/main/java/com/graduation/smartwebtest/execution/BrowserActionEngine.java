@@ -69,6 +69,8 @@ public class BrowserActionEngine {
 
     private Locator locate(Page page, DomElement element, boolean allowAbsent) {
         if (element == null) throw new IllegalStateException("快照元素不存在");
+        if (element.pagePath() != null && !element.pagePath().equals(java.net.URI.create(page.url()).getRawPath()))
+            throw new IllegalStateException("当前页面与元素所属页面不符：" + element.pagePath());
         for (LocatorCandidate candidate : element.locatorCandidates()) {
             if (!Boolean.TRUE.equals(candidate.verifiedUnique())) continue;
             try {

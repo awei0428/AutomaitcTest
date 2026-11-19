@@ -70,6 +70,16 @@ public class RunService {
             "PROJECT_ARCHIVED", "已归档项目不能执行");
         urlPolicy.validateRequestUrl(testCase.elementMap().pageUrl(), project.baseUrl());
         validator.validate(testCase.steps(), testCase.elementMap(), project.baseUrl());
+        for (TestStep step : testCase.steps()) {
+            for (var input : java.util.List.of(step.params(), step.expected())) {
+                if (!input.has("secretRef")) continue;
+                String name = input.path("secretRef").asText();
+                String value = System.getenv(name);
+                if (value == null || value.isBlank()) {
+                    throw new ApiException(HttpStatus.CONFLICT, "TEST_SECRET_MISSING", "测试凭证未配置：" + name);
+                }
+            }
+        }
         if (workers.getActiveCount() >= 2 && workers.getQueue().remainingCapacity() == 0) {
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RUN_BUSY", "执行队列已满");
         }
@@ -206,7 +216,8 @@ public class RunService {
             return exception.getMessage();
         if (exception instanceof AssertionError) return "断言与实际页面不符";
         if (exception instanceof IllegalStateException && exception.getMessage() != null &&
-            exception.getMessage().startsWith("元素定位失效")) return exception.getMessage();
+            (exception.getMessage().startsWith("元素定位失效") ||
+             exception.getMessage().startsWith("当前页面与元素所属页面不符"))) return exception.getMessage();
         if (exception instanceof IllegalStateException && exception.getMessage() != null &&
             exception.getMessage().startsWith("测试凭证未配置")) return exception.getMessage();
         return "浏览器操作未完成或页面元素不可用";

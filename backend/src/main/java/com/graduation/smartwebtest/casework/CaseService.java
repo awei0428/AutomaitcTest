@@ -73,7 +73,7 @@ public class CaseService {
         DomScanResponse snapshot = request.pagePath() == null
             ? domScanService.getSnapshot(projectId)
             : domScanService.getSnapshot(projectId, request.pagePath());
-        targetUrlPolicy.validateRequestUrl(snapshot.pageUrl(), project.baseUrl());
+        snapshot = flowSnapshot(projectId, project.baseUrl(), snapshot, request.additionalPages());
         String requirement = requirement(request.requirementText());
         byte[] screenshot = ai.visionEnabled() ? domScanService.captureForAi(projectId, snapshot.pagePath()) : null;
         List<CaseGenerationParser.Draft> drafts = parser.parse(
@@ -95,11 +95,12 @@ public class CaseService {
                         "模型生成了未经指定的密码引用。请在对话中明确提供 TEST_SECRET_ 变量名后重试");
             }
         }
+        DomScanResponse caseSnapshot = snapshot;
         List<CaseSummary> saved = transactions.execute(status -> {
             List<CaseSummary> result = new ArrayList<>();
             for (CaseGenerationParser.Draft draft : drafts) {
                 long id = repository.create(projectId, title(draft.title()), requirement,
-                    draft.pagePath(), snapshot, draft.steps(), "AI");
+                    draft.pagePath(), caseSnapshot, draft.steps(), "AI");
                 result.add(get(id).summary());
             }
             return result;
@@ -110,8 +111,31 @@ public class CaseService {
     public CaseConversation.Reply assist(long projectId, CaseConversation.Request request) {
         ProjectResponse project = activeProject(projectId);
         DomScanResponse snapshot = currentSnapshot(projectId, request.pagePath());
-        targetUrlPolicy.validateRequestUrl(snapshot.pageUrl(), project.baseUrl());
+        snapshot = flowSnapshot(projectId, project.baseUrl(), snapshot, request.additionalPages());
         return aiClient.suggest(request.message(), snapshot, request.history());
+    }
+
+    private DomScanResponse flowSnapshot(long projectId, String baseUrl, DomScanResponse entry,
+                                         List<String> additionalPages) {
+        targetUrlPolicy.validateRequestUrl(entry.pageUrl(), baseUrl);
+        if (additionalPages == null || additionalPages.isEmpty()) return entry;
+        var paths = new java.util.LinkedHashSet<String>();
+        paths.add(entry.pagePath());
+        paths.addAll(additionalPages);
+        if (paths.size() == 1) return entry;
+        var elements = new ArrayList<com.graduation.smartwebtest.dom.DomElement>();
+        boolean truncated = false;
+        int index = 0;
+        for (String path : paths) {
+            DomScanResponse page = path.equals(entry.pagePath()) ? entry : currentSnapshot(projectId, path);
+            targetUrlPolicy.validateRequestUrl(page.pageUrl(), baseUrl);
+            String browserPath = java.net.URI.create(page.pageUrl()).getRawPath();
+            String prefix = "P" + ++index + "_";
+            for (var item : page.elements()) elements.add(item.onPage(prefix + item.elementId(), browserPath));
+            truncated |= page.truncated();
+        }
+        return new DomScanResponse(entry.pageUrl(), entry.pagePath(), entry.scannedAt(), elements,
+            truncated, elements.size(), entry.blockedRequests(), List.copyOf(paths));
     }
 
     public CaseResponse get(long caseId) {
