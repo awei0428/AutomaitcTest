@@ -1,6 +1,7 @@
 package com.graduation.smartwebtest.project;
 
 import com.graduation.smartwebtest.api.ApiException;
+import com.graduation.smartwebtest.auth.AuthContext;
 import com.graduation.smartwebtest.security.TargetUrlPolicy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -20,12 +21,13 @@ public class ProjectService {
     public ProjectResponse create(ProjectRequest request) {
         String name = normalizeName(request.name());
         String baseUrl = targetUrlPolicy.validateBaseUrl(request.baseUrl());
-        long id = repository.create(name, normalizeDescription(request.description()), baseUrl);
+        long id = repository.create(name, normalizeDescription(request.description()), baseUrl,
+            AuthContext.current().workspaceId());
         return get(id);
     }
 
     public ProjectResponse get(long id) {
-        return repository.findById(id).orElseThrow(() -> new ApiException(
+        return repository.findById(id, AuthContext.current().workspaceId()).orElseThrow(() -> new ApiException(
             HttpStatus.NOT_FOUND, "PROJECT_NOT_FOUND", "测试项目不存在"));
     }
 
@@ -37,7 +39,9 @@ public class ProjectService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "项目状态不合法");
         }
         int offset = (page - 1) * size;
-        return new PageResponse<>(repository.list(status, size, offset), page, size, repository.count(status));
+        long workspaceId = AuthContext.current().workspaceId();
+        return new PageResponse<>(repository.list(workspaceId, status, size, offset), page, size,
+            repository.count(workspaceId, status));
     }
 
     @Transactional

@@ -13,6 +13,7 @@ target/
 reports/
 screenshots/
 data/
+tmp/
 ui-review*.png
 *.log
 .idea/

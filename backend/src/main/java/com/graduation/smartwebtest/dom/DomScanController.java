@@ -1,6 +1,9 @@
 package com.graduation.smartwebtest.dom;
 
 import jakarta.validation.Valid;
+import com.graduation.smartwebtest.project.ProjectRepository;
+import java.util.List;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -23,7 +26,13 @@ public class DomScanController {
     }
 
     @GetMapping("/dom-snapshot")
-    public DomScanResponse snapshot(@PathVariable long projectId) {
-        return service.getSnapshot(projectId);
+    public DomScanResponse snapshot(@PathVariable long projectId,
+                                    @RequestParam(required = false) String pagePath) {
+        return pagePath == null ? service.getSnapshot(projectId) : service.getSnapshot(projectId, pagePath);
+    }
+
+    @GetMapping("/dom-snapshots")
+    public List<ProjectRepository.SnapshotSummary> snapshots(@PathVariable long projectId) {
+        return service.listSnapshots(projectId);
     }
 }

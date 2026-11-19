@@ -8,6 +8,7 @@ import com.graduation.smartwebtest.dom.LocatorCandidate;
 import com.graduation.smartwebtest.security.TargetUrlPolicy;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
+import com.microsoft.playwright.PlaywrightException;
 import com.microsoft.playwright.options.AriaRole;
 import com.microsoft.playwright.options.WaitForSelectorState;
 import java.util.Locale;
@@ -18,6 +19,17 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class BrowserActionEngine {
+    public static class TestAssertionError extends AssertionError {
+        private final String expected;
+        private final String actual;
+        public TestAssertionError(String message, String expected, String actual) {
+            super(message);
+            this.expected = expected;
+            this.actual = actual;
+        }
+        public String expected() { return expected; }
+        public String actual() { return actual; }
+    }
     private final TargetUrlPolicy urlPolicy;
 
     public BrowserActionEngine(TargetUrlPolicy urlPolicy) { this.urlPolicy = urlPolicy; }
@@ -99,13 +111,14 @@ public class BrowserActionEngine {
                 .waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE).setTimeout(5000));
             case "fieldValue" -> {
                 String actual = target.inputValue();
-                if (!actual.equals(value(expected))) throw new AssertionError("输入框内容与预期不符");
+                if (!actual.equals(value(expected))) throw new TestAssertionError(
+                    "输入框内容与预期不符", "输入值已隐藏", "输入值已隐藏");
             }
             case "checked" -> {
-                if (!target.isChecked()) throw new AssertionError("复选框未勾选");
+                if (!target.isChecked()) throw new TestAssertionError("复选框未勾选", "已勾选", "未勾选");
             }
             case "unchecked" -> {
-                if (target.isChecked()) throw new AssertionError("复选框仍被勾选");
+                if (target.isChecked()) throw new TestAssertionError("复选框仍被勾选", "未勾选", "已勾选");
             }
             default -> throw new IllegalStateException("不支持的断言");
         }
@@ -116,17 +129,20 @@ public class BrowserActionEngine {
             scope.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE).setTimeout(5000));
             String actual = scope.innerText();
             if ("exact".equals(match) ? !actual.equals(value) : !actual.contains(value)) {
-                throw new AssertionError("元素文本与预期不符");
+                throw new TestAssertionError("元素文本与预期不符", shortText(value), shortText(actual));
             }
             return;
         }
         Locator text = page.getByText(value, new Page.GetByTextOptions()
             .setExact("exact".equals(match))).first();
-        text.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE).setTimeout(5000));
+        try { text.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE).setTimeout(5000)); }
+        catch (PlaywrightException error) { throw new TestAssertionError(
+            "页面未出现预期文本", shortText(value), "5 秒内未找到可见文本"); }
     }
 
     private static void assertUrl(Page page, String value) {
-        if (!page.url().contains(value)) throw new AssertionError("页面 URL 与预期不符");
+        if (!page.url().contains(value)) throw new TestAssertionError("页面 URL 与预期不符",
+            shortText(value), safeUrl(page.url()));
     }
 
     private static String value(JsonNode node) {
@@ -139,5 +155,16 @@ public class BrowserActionEngine {
 
     private static String cssString(String value) {
         return value.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    private static String shortText(String value) {
+        return value == null ? "" : value.length() > 180 ? value.substring(0, 180) + "…" : value;
+    }
+
+    private static String safeUrl(String raw) {
+        try {
+            var uri = java.net.URI.create(raw);
+            return shortText(uri.getScheme() + "://" + uri.getAuthority() + uri.getRawPath());
+        } catch (RuntimeException error) { return "当前地址不可读取"; }
     }
 }

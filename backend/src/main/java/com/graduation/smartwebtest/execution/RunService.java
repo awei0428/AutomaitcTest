@@ -1,6 +1,7 @@
 package com.graduation.smartwebtest.execution;
 
 import com.graduation.smartwebtest.api.ApiException;
+import com.graduation.smartwebtest.auth.AuthContext;
 import com.graduation.smartwebtest.casework.CaseResponse;
 import com.graduation.smartwebtest.casework.CaseService;
 import com.graduation.smartwebtest.casework.CaseStepValidator;
@@ -73,8 +74,13 @@ public class RunService {
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RUN_BUSY", "执行队列已满");
         }
         long id = repository.queue(testCase);
+        AuthContext.Principal principal = AuthContext.current();
         try {
-            workers.execute(() -> execute(id, project, testCase));
+            workers.execute(() -> {
+                AuthContext.set(principal);
+                try { execute(id, project, testCase); }
+                finally { AuthContext.clear(); }
+            });
         } catch (RejectedExecutionException exception) {
             repository.finish(id, 0, 0, "执行队列已满", "任务未启动：执行队列已满");
         }
@@ -82,8 +88,10 @@ public class RunService {
     }
 
     public RunResponse get(long id) {
-        return repository.find(id).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
+        RunResponse result = repository.find(id).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
             "RUN_NOT_FOUND", "执行任务不存在"));
+        projects.get(Long.parseLong(result.projectId()));
+        return result;
     }
 
     public PageResponse<RunResponse> list(long projectId, int page, int size) {
@@ -150,14 +158,22 @@ public class RunService {
                             actions.execute(page, step, testCase.elementMap(), project.baseUrl());
                             passed++;
                             repository.addStep(id, index + 1, step.action(), step.targetElementId(),
-                                "PASSED", elapsed(started), "浏览器操作与断言通过", null);
+                                "PASSED", elapsed(started), "浏览器操作与断言通过", null,
+                                safePageUrl(page), expectedSummary(step), "已满足预期", null);
                         } catch (RuntimeException | AssertionError exception) {
                             failed++;
                             failure = "第 " + (index + 1) + " 步 " + step.action() + " 失败：" +
                                 safeReason(exception);
                             String screenshot = capture(page, id, index + 1);
                             repository.addStep(id, index + 1, step.action(), step.targetElementId(),
-                                "FAILED", elapsed(started), failure, screenshot);
+                                "FAILED", elapsed(started), failure, screenshot,
+                                safePageUrl(page),
+                                exception instanceof BrowserActionEngine.TestAssertionError assertion
+                                    ? assertion.expected() : expectedSummary(step),
+                                exception instanceof BrowserActionEngine.TestAssertionError assertion
+                                    ? assertion.actual() : safeReason(exception),
+                                exception instanceof AssertionError ? "ASSERTION" :
+                                    exception instanceof IllegalStateException ? "LOCATOR" : "ACTION");
                             break;
                         }
                     }
@@ -169,7 +185,7 @@ public class RunService {
             String summary = failure == null ? "全部 " + passed + " 个步骤通过" :
                 passed + " 个步骤通过，" + failed + " 个步骤失败；" + failure;
             repository.finish(id, passed, failed, failure, summary);
-            reportAnalysis.afterRun(id);
+            reportAnalysis.queueAfterRun(id, AuthContext.current());
         }
     }
 
@@ -186,12 +202,30 @@ public class RunService {
     }
 
     private static String safeReason(Throwable exception) {
+        if (exception instanceof BrowserActionEngine.TestAssertionError)
+            return exception.getMessage();
         if (exception instanceof AssertionError) return "断言与实际页面不符";
         if (exception instanceof IllegalStateException && exception.getMessage() != null &&
             exception.getMessage().startsWith("元素定位失效")) return exception.getMessage();
         if (exception instanceof IllegalStateException && exception.getMessage() != null &&
             exception.getMessage().startsWith("测试凭证未配置")) return exception.getMessage();
         return "浏览器操作未完成或页面元素不可用";
+    }
+
+    private static String expectedSummary(TestStep step) {
+        String kind = step.expected().path("kind").asText("none");
+        if (kind.equals("fieldValue")) return "输入值已隐藏";
+        String value = step.expected().path("value").asText("");
+        if (value.isBlank()) return kind;
+        return kind + "：" + (value.length() > 180 ? value.substring(0, 180) + "…" : value);
+    }
+
+    private static String safePageUrl(Page page) {
+        if (page == null) return null;
+        try {
+            var uri = java.net.URI.create(page.url());
+            return uri.getScheme() + "://" + uri.getAuthority() + uri.getRawPath();
+        } catch (RuntimeException error) { return null; }
     }
 
     private static long elapsed(long started) {

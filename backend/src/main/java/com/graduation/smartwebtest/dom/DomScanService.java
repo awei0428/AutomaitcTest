@@ -60,8 +60,21 @@ public class DomScanService {
     }
 
     public DomScanResponse getSnapshot(long projectId) {
+        return readSnapshot(projectId, repository.findDomSnapshot(projectId));
+    }
+
+    public DomScanResponse getSnapshot(long projectId, String pagePath) {
+        return readSnapshot(projectId, repository.findDomSnapshot(projectId, pagePath));
+    }
+
+    public List<ProjectRepository.SnapshotSummary> listSnapshots(long projectId) {
         projectService.get(projectId);
-        String snapshot = repository.findDomSnapshot(projectId).orElseThrow(() -> new ApiException(
+        return repository.snapshots(projectId);
+    }
+
+    private DomScanResponse readSnapshot(long projectId, java.util.Optional<String> stored) {
+        projectService.get(projectId);
+        String snapshot = stored.orElseThrow(() -> new ApiException(
             HttpStatus.NOT_FOUND, "DOM_SNAPSHOT_NOT_FOUND", "项目尚无 DOM 快照"));
         try {
             return json.readValue(snapshot, DomScanResponse.class);
@@ -177,7 +190,7 @@ public class DomScanService {
     private void saveSnapshot(String projectId, String pagePath, DomScanResponse response) {
         try {
             if (repository.saveDomSnapshot(Long.parseLong(projectId), pagePath,
-                json.writeValueAsString(response)) == 0) {
+                json.writeValueAsString(response), response.totalElements(), response.truncated()) == 0) {
                 throw new ApiException(HttpStatus.CONFLICT, "PROJECT_ARCHIVED", "项目状态已变化");
             }
         } catch (JsonProcessingException exception) {

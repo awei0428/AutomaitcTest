@@ -3,8 +3,15 @@ package com.graduation.smartwebtest.execution;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.graduation.smartwebtest.api.ApiException;
+import com.graduation.smartwebtest.auth.AuthContext;
 import com.graduation.smartwebtest.casework.OpenAiCompatibleClient;
 import com.graduation.smartwebtest.settings.SettingsService;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -14,6 +21,12 @@ public class ReportAnalysisService {
     private final OpenAiCompatibleClient client;
     private final SettingsService settings;
     private final ObjectMapper json;
+    private final ThreadPoolExecutor analysisWorkers = new ThreadPoolExecutor(1, 1, 0,
+        TimeUnit.SECONDS, new ArrayBlockingQueue<>(16), runnable -> {
+            Thread thread = new Thread(runnable, "report-analysis-worker");
+            thread.setDaemon(true);
+            return thread;
+        });
 
     public ReportAnalysisService(RunRepository reports, OpenAiCompatibleClient client,
         SettingsService settings, ObjectMapper json) {
@@ -23,21 +36,42 @@ public class ReportAnalysisService {
         this.json = json;
     }
 
-    public void afterRun(long runId) {
+    public void queueAfterRun(long runId, AuthContext.Principal principal) {
+        AuthContext.set(principal);
+        try { schedule(runId, principal, false); }
+        finally { AuthContext.clear(); }
+    }
+
+    public ReportResponse regenerate(long runId) {
+        schedule(runId, AuthContext.current(), true);
+        return reports.report(runId).orElseThrow();
+    }
+
+    private void schedule(long runId, AuthContext.Principal principal, boolean manual) {
         SettingsService.AiConfig config = settings.config();
-        if (!config.autoAiReport()) {
+        if (!manual && !config.autoAiReport()) {
             reports.updateAnalysis(runId, "DISABLED", null);
             return;
         }
         if (!config.configured()) {
+            if (manual) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
+                "AI_NOT_CONFIGURED", "请先配置模型接口和 API Key");
             reports.updateAnalysis(runId, "NOT_CONFIGURED", null);
             return;
         }
-        try { generate(runId); }
-        catch (RuntimeException error) { reports.updateAnalysis(runId, "FAILED", null); }
+        reports.updateAnalysis(runId, "PENDING", null);
+        try {
+            analysisWorkers.execute(() -> {
+                AuthContext.set(principal);
+                try { generate(runId); }
+                catch (RuntimeException error) { reports.updateAnalysis(runId, "FAILED", null); }
+                finally { AuthContext.clear(); }
+            });
+        } catch (RejectedExecutionException error) { reports.updateAnalysis(runId, "FAILED", null); }
     }
 
     public ReportResponse generate(long runId) {
+        reports.updateAnalysis(runId, "RUNNING", null);
         ReportResponse report = reports.report(runId).orElseThrow(() -> new ApiException(
             HttpStatus.NOT_FOUND, "REPORT_NOT_FOUND", "报告不存在"));
         String facts;
@@ -62,4 +96,10 @@ public class ReportAnalysisService {
                 "模型报告格式不合法，事实报告仍可查看");
         }
     }
+
+    @PostConstruct
+    public void recoverInterrupted() { reports.recoverInterruptedAnalyses(); }
+
+    @PreDestroy
+    public void stop() { analysisWorkers.shutdown(); }
 }

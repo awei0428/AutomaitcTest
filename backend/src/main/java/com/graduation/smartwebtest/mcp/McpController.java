@@ -3,13 +3,13 @@ package com.graduation.smartwebtest.mcp;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.graduation.smartwebtest.api.ApiException;
+import com.graduation.smartwebtest.auth.AuthContext;
+import com.graduation.smartwebtest.auth.AuthService;
 import com.graduation.smartwebtest.dom.DomScanService;
 import com.graduation.smartwebtest.execution.RunService;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import java.util.Map;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -23,14 +23,13 @@ public class McpController {
     private final ObjectMapper json;
     private final DomScanService dom;
     private final RunService runs;
-    private final String token;
+    private final AuthService auth;
 
-    public McpController(ObjectMapper json, DomScanService dom, RunService runs,
-        @Value("${app.mcp.token:}") String token) {
+    public McpController(ObjectMapper json, DomScanService dom, RunService runs, AuthService auth) {
         this.json = json;
         this.dom = dom;
         this.runs = runs;
-        this.token = token;
+        this.auth = auth;
     }
 
     @GetMapping("/mcp")
@@ -41,17 +40,16 @@ public class McpController {
         @RequestHeader(value = "Authorization", required = false) String authorization,
         @RequestHeader(value = "Origin", required = false) String origin,
         @RequestHeader(value = "Host", required = false) String host,
-        @RequestHeader(value = "Accept", required = false) String accept) {
-        if (origin != null && !List.of("http://127.0.0.1:9000", "http://localhost:9000").contains(origin))
+        @RequestHeader(value = "Accept", required = false) String accept,
+        HttpServletRequest servletRequest) {
+        String port = Integer.toString(servletRequest.getLocalPort());
+        if (origin != null && !List.of("http://127.0.0.1:" + port, "http://localhost:" + port).contains(origin))
             throw new ApiException(HttpStatus.FORBIDDEN, "MCP_ORIGIN_REJECTED", "MCP 请求来源不允许");
-        if (host == null || !List.of("127.0.0.1:9000", "localhost:9000").contains(host))
+        if (host == null || !List.of("127.0.0.1:" + port, "localhost:" + port).contains(host))
             throw new ApiException(HttpStatus.FORBIDDEN, "MCP_HOST_REJECTED", "MCP 请求主机不允许");
-        if (token.isBlank()) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
-            "MCP_NOT_CONFIGURED", "MCP 访问令牌未配置");
-        String expected = "Bearer " + token;
-        if (authorization == null || !MessageDigest.isEqual(
-            expected.getBytes(StandardCharsets.UTF_8),
-            authorization.getBytes(StandardCharsets.UTF_8)))
+        AuthContext.Principal principal = authorization != null && authorization.startsWith("Bearer ")
+            ? auth.fromMcpToken(authorization.substring(7)) : null;
+        if (principal == null)
             throw new ApiException(HttpStatus.UNAUTHORIZED, "MCP_UNAUTHORIZED", "MCP 访问令牌无效");
         if (accept == null || !accept.contains("application/json") ||
             !accept.contains("text/event-stream"))
@@ -64,6 +62,7 @@ public class McpController {
         JsonNode id = request.get("id");
         if (id == null || id.isNull())
             return ResponseEntity.badRequest().body(error(null, -32600, "Missing request id"));
+        AuthContext.set(principal);
         try {
             Object result = switch (method) {
                 case "initialize" -> Map.of(
@@ -83,6 +82,8 @@ public class McpController {
             return ResponseEntity.ok(error(id, -32602, error.getMessage()));
         } catch (RuntimeException error) {
             return ResponseEntity.ok(error(id, -32603, "Tool execution failed"));
+        } finally {
+            AuthContext.clear();
         }
     }
 

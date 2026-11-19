@@ -5,12 +5,15 @@ import com.graduation.smartwebtest.settings.SettingsService;
 import java.io.ByteArrayOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.awt.Color;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -48,18 +51,25 @@ public class ReportExporter {
         if (title.isBlank() || title.length() > 150 || title.contains("\n"))
             throw new ApiException(HttpStatus.BAD_REQUEST, "REPORT_TITLE_INVALID", "报告标题不合法");
         return switch (format) {
-            case "md" -> markdown(report, title, analysis).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            case "md" -> markdown(report, title, analysis, false).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            case "mdzip" -> markdownPackage(report, title, analysis);
             case "docx" -> word(report, title, analysis);
             case "pdf" -> pdf(report, title, analysis);
             default -> throw new ApiException(HttpStatus.BAD_REQUEST, "REPORT_FORMAT_INVALID",
-                "仅支持 md、docx、pdf");
+                "仅支持 md、mdzip、docx、pdf");
         };
     }
 
-    private String markdown(ReportResponse report, String title, String analysis) {
+    private String markdown(ReportResponse report, String title, String analysis, boolean portable) {
         RunResponse run = report.run();
         StringBuilder out = new StringBuilder("# ").append(title).append("\n\n");
+        out.append("报告编号：WT-").append(run.id()).append("  |  生成时间：")
+            .append(time(report.generatedAt())).append("\n\n");
         out.append("## 一、测试概况\n\n");
+        out.append("- 项目：").append(safe(report.projectName())).append("\n");
+        out.append("- 用例：").append(safe(report.caseTitle())).append("\n");
+        out.append("- 目标站点：").append(safe(report.targetUrl())).append("\n");
+        out.append("- 页面路径：").append(safe(report.pagePath())).append("\n");
         out.append("- 执行编号：").append(run.id()).append("\n");
         out.append("- 项目编号：").append(run.projectId()).append("\n");
         out.append("- 用例编号及版本：").append(run.caseId()).append(" / v").append(run.caseVersion()).append("\n");
@@ -78,14 +88,52 @@ public class ReportExporter {
             out.append("- 状态：").append(step.status()).append("\n");
             out.append("- 耗时：").append(step.durationMs()).append(" ms\n");
             out.append("- 记录：").append(safe(step.message())).append("\n");
+            out.append("- 页面：").append(safe(step.pageUrl())).append("\n");
+            out.append("- 预期：").append(safe(step.expectedSummary())).append("\n");
+            out.append("- 实际：").append(safe(step.actualSummary())).append("\n");
+            if (step.failureStage() != null)
+                out.append("- 失败阶段：").append(step.failureStage()).append("\n");
             if (step.screenshotUrl() != null)
-                out.append("- 失败截图：").append(step.screenshotUrl()).append("\n");
+                out.append("- 失败截图：[").append("查看截图").append("](")
+                    .append(portable ? "screenshots/step-" + step.stepIndex() + ".png" : step.screenshotUrl())
+                    .append(")\n");
             out.append("\n");
         }
-        out.append("## 四、分析与建议\n\n");
+        out.append("## 四、缺陷记录\n\n");
+        boolean hasDefect = false;
+        for (StepResult step : report.steps()) {
+            if (!step.status().equals("FAILED")) continue;
+            hasDefect = true;
+            out.append("### BUG-").append(run.id()).append("-").append(step.stepIndex()).append("\n\n");
+            out.append("- 严重程度：待人工评估\n");
+            out.append("- 复现位置：").append(safe(step.pageUrl())).append("\n");
+            out.append("- 失败步骤：").append(step.stepIndex()).append(" · ").append(step.action()).append("\n");
+            out.append("- 预期：").append(safe(step.expectedSummary())).append("\n");
+            out.append("- 实际：").append(safe(step.actualSummary())).append("\n");
+            out.append("- 诊断：").append(safe(step.message())).append("\n\n");
+        }
+        if (!hasDefect) out.append("本次执行没有记录到失败步骤。\n\n");
+        out.append("## 五、分析与建议\n\n");
         out.append(analysis == null || analysis.isBlank() ? "未配置或未完成 AI 分析。" : analysis).append("\n\n");
         out.append("> 执行状态、计数和步骤记录来自 Playwright；分析文字仅供参考。\n");
         return out.toString();
+    }
+
+    private byte[] markdownPackage(ReportResponse report, String title, String analysis) {
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream();
+             ZipOutputStream zip = new ZipOutputStream(out, java.nio.charset.StandardCharsets.UTF_8)) {
+            zip.putNextEntry(new ZipEntry("report.md"));
+            zip.write(markdown(report, title, analysis, true).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            zip.closeEntry();
+            for (StepResult step : report.steps()) {
+                if (step.screenshotUrl() == null) continue;
+                zip.putNextEntry(new ZipEntry("screenshots/step-" + step.stepIndex() + ".png"));
+                zip.write(screenshot(report, step));
+                zip.closeEntry();
+            }
+            zip.finish();
+            return out.toByteArray();
+        } catch (IOException error) { throw new IllegalStateException("Markdown 证据包导出失败", error); }
     }
 
     private byte[] word(ReportResponse report, String title, String analysis) {
@@ -95,6 +143,9 @@ public class ReportExporter {
             RunResponse run = report.run();
             XWPFTable table = doc.createTable(1, 2);
             row(table, "执行编号", run.id());
+            row(table, "项目", safe(report.projectName()) + "（#" + run.projectId() + "）");
+            row(table, "用例", safe(report.caseTitle()) + "（#" + run.caseId() + " v" + run.caseVersion() + "）");
+            row(table, "目标页面", safe(report.targetUrl()) + safe(report.pagePath()));
             row(table, "项目 / 用例", run.projectId() + " / " + run.caseId() + " v" + run.caseVersion());
             row(table, "状态", run.status());
             row(table, "执行时间", time(run.startedAt()) + " 至 " + time(run.finishedAt()));
@@ -108,14 +159,27 @@ public class ReportExporter {
                     step.status() + "  " + step.durationMs() + " ms", 11, true);
                 paragraph(doc, "目标：" + safe(step.targetElementId()) + "；" +
                     safe(step.message()), 10, false);
+                paragraph(doc, "预期：" + safe(step.expectedSummary()) + "\n实际：" +
+                    safe(step.actualSummary()) + "\n页面：" + safe(step.pageUrl()), 10, false);
                 if (step.screenshotUrl() != null)
                     paragraph(doc, "失败截图：" + step.screenshotUrl(), 10, false);
             }
-            heading(doc, "四、分析与建议");
+            heading(doc, "四、缺陷记录");
+            boolean hasDefect = false;
+            for (StepResult step : report.steps()) {
+                if (!step.status().equals("FAILED")) continue;
+                hasDefect = true;
+                paragraph(doc, "BUG-" + run.id() + "-" + step.stepIndex() + " · 严重程度待人工评估", 11, true);
+                paragraph(doc, "复现位置：" + safe(step.pageUrl()) + "\n预期：" +
+                    safe(step.expectedSummary()) + "\n实际：" + safe(step.actualSummary()) +
+                    "\n诊断：" + safe(step.message()), 10, false);
+            }
+            if (!hasDefect) paragraph(doc, "本次执行没有记录到失败步骤。", 10, false);
+            heading(doc, "五、分析与建议");
             paragraph(doc, analysis == null || analysis.isBlank() ?
                 "未配置或未完成 AI 分析。" : analysis, 11, false);
             boolean hasScreenshot = report.steps().stream().anyMatch(s -> s.screenshotUrl() != null);
-            if (hasScreenshot) heading(doc, "五、失败截图");
+            if (hasScreenshot) heading(doc, "六、失败截图");
             for (StepResult step : report.steps()) {
                 if (step.screenshotUrl() == null) continue;
                 byte[] image = screenshot(report, step);
@@ -156,32 +220,48 @@ public class ReportExporter {
     }
 
     private byte[] pdf(ReportResponse report, String title, String analysis) {
-        List<String> lines = new ArrayList<>();
-        for (String raw : markdown(report, title, analysis).split("\n"))
-            lines.add(raw.replaceFirst("^#{1,3} ", ""));
+        List<String> lines = List.of(markdown(report, title, analysis, false).split("\n"));
         Path font = fontPath();
         try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             PDType0Font typeface = PDType0Font.load(doc, font.toFile());
             PDPage page = null;
             PDPageContentStream stream = null;
             float y = 0;
-            for (String line : lines) {
-                for (String wrapped : wrap(line, typeface, 11, 490)) {
-                    if (page == null || y < 65) {
+            for (String raw : lines) {
+                boolean titleLine = raw.startsWith("# ");
+                boolean section = raw.startsWith("## ");
+                boolean subsection = raw.startsWith("### ");
+                String line = raw.replaceFirst("^#{1,3} ", "").replaceFirst("^- ", "  -  ");
+                int size = titleLine ? 20 : section ? 14 : subsection ? 12 : 10;
+                float leading = titleLine ? 29 : section ? 24 : subsection ? 20 : 16;
+                float gap = titleLine ? 17 : section ? 10 : subsection ? 5 : 2;
+                if (raw.isBlank()) { y -= 4; continue; }
+                for (String wrapped : wrap(line, typeface, size, 490)) {
+                    if (page == null || y < 78) {
                         if (stream != null) stream.close();
                         page = new PDPage(PDRectangle.A4);
                         doc.addPage(page);
                         stream = new PDPageContentStream(doc, page);
-                        y = 790;
+                        pdfPageHeader(stream, typeface);
+                        y = 744;
+                    }
+                    if (section) {
+                        stream.setStrokingColor(new Color(206, 208, 215));
+                        stream.moveTo(50, y + 9);
+                        stream.lineTo(545, y + 9);
+                        stream.stroke();
+                        y -= 5;
                     }
                     stream.beginText();
-                    stream.setFont(typeface, 11);
+                    stream.setFont(typeface, size);
+                    stream.setNonStrokingColor(titleLine || section ? new Color(55, 49, 87)
+                        : subsection ? new Color(69, 67, 80) : new Color(53, 55, 65));
                     stream.newLineAtOffset(50, y);
                     stream.showText(wrapped.isEmpty() ? " " : wrapped);
                     stream.endText();
-                    y -= 17;
+                    y -= leading;
                 }
-                y -= 3;
+                y -= gap;
             }
             for (StepResult step : report.steps()) {
                 if (step.screenshotUrl() == null) continue;
@@ -191,27 +271,57 @@ public class ReportExporter {
                 float width = Math.min(490, bitmap.getWidth());
                 float height = width * bitmap.getHeight() / bitmap.getWidth();
                 if (height > 650) { height = 650; width = height * bitmap.getWidth() / bitmap.getHeight(); }
-                if (page == null || y < height + 70) {
+                if (page == null || y < height + 100) {
                     if (stream != null) stream.close();
                     page = new PDPage(PDRectangle.A4);
                     doc.addPage(page);
                     stream = new PDPageContentStream(doc, page);
-                    y = 790;
+                    pdfPageHeader(stream, typeface);
+                    y = 744;
                 }
                 stream.beginText();
-                stream.setFont(typeface, 11);
+                stream.setFont(typeface, 12);
+                stream.setNonStrokingColor(new Color(55, 49, 87));
                 stream.newLineAtOffset(50, y);
                 stream.showText("步骤 " + step.stepIndex() + " 失败截图");
                 stream.endText();
-                y -= 18;
+                y -= 25;
                 stream.drawImage(PDImageXObject.createFromByteArray(doc, image,
                     "step-" + step.stepIndex()), 50, y - height, width, height);
                 y -= height + 20;
             }
             if (stream != null) stream.close();
+            for (int index = 0; index < doc.getNumberOfPages(); index++) {
+                try (PDPageContentStream footer = new PDPageContentStream(doc, doc.getPage(index),
+                    PDPageContentStream.AppendMode.APPEND, true)) {
+                    footer.setStrokingColor(new Color(206, 208, 215));
+                    footer.moveTo(50, 54);
+                    footer.lineTo(545, 54);
+                    footer.stroke();
+                    footer.beginText();
+                    footer.setFont(typeface, 9);
+                    footer.setNonStrokingColor(new Color(117, 119, 127));
+                    footer.newLineAtOffset(50, 37);
+                    footer.showText("WebTest · WT-" + report.run().id() + " · " + (index + 1)
+                        + " / " + doc.getNumberOfPages());
+                    footer.endText();
+                }
+            }
             doc.save(out);
             return out.toByteArray();
         } catch (IOException error) { throw new IllegalStateException("PDF 导出失败", error); }
+    }
+
+    private static void pdfPageHeader(PDPageContentStream stream, PDType0Font font) throws IOException {
+        stream.setNonStrokingColor(new Color(55, 49, 87));
+        stream.addRect(0, 808, PDRectangle.A4.getWidth(), 34);
+        stream.fill();
+        stream.beginText();
+        stream.setFont(font, 10);
+        stream.setNonStrokingColor(Color.WHITE);
+        stream.newLineAtOffset(50, 821);
+        stream.showText("WEBTEST  /  测试执行与缺陷报告");
+        stream.endText();
     }
 
     private byte[] screenshot(ReportResponse report, StepResult step) {

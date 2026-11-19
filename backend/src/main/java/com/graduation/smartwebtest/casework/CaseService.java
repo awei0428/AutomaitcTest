@@ -61,7 +61,9 @@ public class CaseService {
         if (maxCases < 1 || maxCases > 3) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "maxCases 必须在 1 到 3 之间");
         }
-        DomScanResponse snapshot = domScanService.getSnapshot(projectId);
+        DomScanResponse snapshot = request.pagePath() == null
+            ? domScanService.getSnapshot(projectId)
+            : domScanService.getSnapshot(projectId, request.pagePath());
         targetUrlPolicy.validateRequestUrl(snapshot.pageUrl(), project.baseUrl());
         String requirement = requirement(request.requirementText());
         byte[] screenshot = ai.visionEnabled() ? domScanService.captureForAi(projectId, snapshot.pagePath()) : null;
@@ -86,8 +88,10 @@ public class CaseService {
     }
 
     public CaseResponse get(long caseId) {
-        return repository.findById(caseId).orElseThrow(() -> new ApiException(
+        CaseResponse result = repository.findById(caseId).orElseThrow(() -> new ApiException(
             HttpStatus.NOT_FOUND, "CASE_NOT_FOUND", "测试用例不存在"));
+        projectService.get(Long.parseLong(result.projectId()));
+        return result;
     }
 
     public PageResponse<CaseSummary> list(long projectId, int page, int size, String status) {
@@ -146,7 +150,7 @@ public class CaseService {
     }
 
     private DomScanResponse currentSnapshot(long projectId, String pagePath) {
-        DomScanResponse snapshot = domScanService.getSnapshot(projectId);
+        DomScanResponse snapshot = domScanService.getSnapshot(projectId, pagePath);
         if (!snapshot.pagePath().equals(pagePath)) {
             throw new ApiException(HttpStatus.CONFLICT, "DOM_SNAPSHOT_MISMATCH", "请先扫描该页面");
         }

@@ -5,5 +5,6 @@ import jakarta.validation.constraints.Size;
 
 public record CaseGenerateRequest(
     @NotBlank @Size(max = 2000) String requirementText,
-    Integer maxCases
+    Integer maxCases,
+    String pagePath
 ) {}

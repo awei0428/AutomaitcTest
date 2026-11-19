@@ -11,15 +11,25 @@ import java.util.Arrays;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 @Component
 public class TargetUrlPolicy {
     private final Set<String> allowedOrigins;
+    private final JdbcTemplate jdbc;
 
     public TargetUrlPolicy(@Value("${app.targets.allowed-origins}") String configuredOrigins) {
+        this(configuredOrigins, null);
+    }
+
+    @Autowired
+    public TargetUrlPolicy(@Value("${app.targets.allowed-origins}") String configuredOrigins,
+                           JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
         this.allowedOrigins = Arrays.stream(configuredOrigins.split(","))
             .map(String::trim)
             .filter(value -> !value.isEmpty())
@@ -32,7 +42,8 @@ public class TargetUrlPolicy {
 
     public String validateBaseUrl(String rawUrl) {
         String origin = parseOrigin(rawUrl, false);
-        if (!allowedOrigins.contains(origin)) {
+        if (!allowedOrigins.contains(origin) && (jdbc == null || jdbc.queryForObject(
+            "SELECT COUNT(*) FROM target_allowlist WHERE origin=?", Long.class, origin) == 0)) {
             throw forbidden();
         }
         URI uri = URI.create(origin);
@@ -47,6 +58,34 @@ public class TargetUrlPolicy {
             validatePublicHost(host);
         }
         return origin;
+    }
+
+    public record AllowedTarget(String origin, boolean builtIn) {}
+
+    public java.util.List<AllowedTarget> list() {
+        java.util.List<AllowedTarget> result = new java.util.ArrayList<>();
+        allowedOrigins.stream().sorted().forEach(value -> result.add(new AllowedTarget(value, true)));
+        if (jdbc != null) result.addAll(jdbc.query("SELECT origin FROM target_allowlist ORDER BY origin",
+            (rs, n) -> new AllowedTarget(rs.getString(1), false)));
+        return result;
+    }
+
+    public AllowedTarget add(String rawUrl) {
+        String origin = parseOrigin(rawUrl, false);
+        URI uri = URI.create(origin);
+        if (!uri.getScheme().equals("https") || uri.getHost().equals("localhost") ||
+            uri.getHost().equals("127.0.0.1")) throw forbidden();
+        validatePublicHost(uri.getHost());
+        if (!allowedOrigins.contains(origin)) jdbc.update(
+            "INSERT IGNORE INTO target_allowlist(origin,created_at) VALUES (?,UTC_TIMESTAMP(3))", origin);
+        return new AllowedTarget(origin, allowedOrigins.contains(origin));
+    }
+
+    public void remove(String rawUrl) {
+        String origin = parseOrigin(rawUrl, false);
+        if (allowedOrigins.contains(origin)) throw new ApiException(HttpStatus.CONFLICT,
+            "TARGET_BUILT_IN", "内置站点由服务器配置管理");
+        jdbc.update("DELETE FROM target_allowlist WHERE origin=?", origin);
     }
 
     public String validatePagePath(String baseUrl, String pagePath) {

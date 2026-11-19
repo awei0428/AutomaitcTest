@@ -81,11 +81,14 @@ public class RunRepository {
     }
 
     public void addStep(long runId, int index, String action, String targetId,
-                        String status, long durationMs, String message, String screenshotName) {
+                        String status, long durationMs, String message, String screenshotName,
+                        String pageUrl, String expectedSummary, String actualSummary, String failureStage) {
         jdbc.update("INSERT INTO test_step_result(run_id, step_index, action, target_element_id, " +
-            "status, duration_ms, message, screenshot_name, created_at) " +
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))",
-            runId, index, action, targetId, status, durationMs, message, screenshotName);
+            "status, duration_ms, message, screenshot_name, page_url, expected_summary, " +
+            "actual_summary, failure_stage, created_at) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3))",
+            runId, index, action, targetId, status, durationMs, message, screenshotName,
+            pageUrl, expectedSummary, actualSummary, failureStage);
     }
 
     public List<StepResult> steps(long runId) {
@@ -97,7 +100,9 @@ public class RunRepository {
                     rs.getLong("duration_ms"), rs.getString("message"),
                     screenshotName == null ? null : "/api/v1/runs/" + runId +
                         "/screenshots/" + screenshotName,
-                    time(rs.getObject("created_at", LocalDateTime.class)));
+                    time(rs.getObject("created_at", LocalDateTime.class)),
+                    rs.getString("page_url"), rs.getString("expected_summary"),
+                    rs.getString("actual_summary"), rs.getString("failure_stage"));
             }, runId);
     }
 
@@ -113,16 +118,37 @@ public class RunRepository {
     public Optional<ReportResponse> report(long id) {
         RunResponse run = find(id).orElse(null);
         if (run == null) return Optional.empty();
+        String snapshotJson = jdbc.queryForObject("SELECT case_snapshot FROM test_run WHERE id=?", String.class, id);
+        CaseResponse caseSnapshot = null;
+        if (snapshotJson != null) {
+            try { caseSnapshot = json.readValue(snapshotJson, CaseResponse.class); }
+            catch (JsonProcessingException error) { throw new IllegalStateException("用例执行快照无法读取", error); }
+        }
+        String[] currentCase = caseSnapshot == null ? jdbc.queryForObject(
+            "SELECT title,page_path FROM test_case WHERE id=?", (rs, n) ->
+                new String[] { rs.getString(1), rs.getString(2) }, Long.parseLong(run.caseId())) : null;
+        String caseTitle = caseSnapshot == null ? currentCase[0] : caseSnapshot.title();
+        String pagePath = caseSnapshot == null ? currentCase[1] : caseSnapshot.pagePath();
+        String projectName = jdbc.queryForObject("SELECT name FROM test_project WHERE id=?", String.class,
+            Long.parseLong(run.projectId()));
+        String targetUrl = jdbc.queryForObject("SELECT base_url FROM test_project WHERE id=?", String.class,
+            Long.parseLong(run.projectId()));
         return jdbc.query("SELECT summary, generated_at, ai_analysis, analysis_status FROM test_report WHERE run_id = ?",
             (rs, row) -> new ReportResponse(run, rs.getString("summary"),
                 time(rs.getObject("generated_at", LocalDateTime.class)), steps(id),
-                rs.getString("ai_analysis"), rs.getString("analysis_status")), id)
+                rs.getString("ai_analysis"), rs.getString("analysis_status"),
+                projectName, caseTitle, pagePath, targetUrl), id)
             .stream().findFirst();
     }
 
     public void updateAnalysis(long runId, String status, String analysis) {
         jdbc.update("UPDATE test_report SET analysis_status=?, ai_analysis=? WHERE run_id=?",
             status, analysis, runId);
+    }
+
+    public void recoverInterruptedAnalyses() {
+        jdbc.update("UPDATE test_report SET analysis_status='FAILED' " +
+            "WHERE analysis_status IN ('PENDING','RUNNING')");
     }
 
     private static java.time.Instant time(LocalDateTime value) {

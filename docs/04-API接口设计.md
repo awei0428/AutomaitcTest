@@ -85,3 +85,32 @@ DOM 元素示例：`{ "elementId":"E001", "tagName":"input", "type":"text", "rol
 | POST | `/mcp` | MCP JSON-RPC，带 Bearer 令牌 | `initialize`、`tools/list`、`tools/call` 等；只读 Agent 工具 |
 
 `GET /runs/{runId}/report` 现增加 `aiAnalysis` 和 `analysisStatus`。事实字段 `run`、`summary`、`steps` 仍来自浏览器执行。MCP 端点不使用 `/api/v1` 前缀，令牌在本机 `.env.local` 的 `MCP_TOKEN`，客户端须发送 `Accept: application/json, text/event-stream`。具体配置和安全边界见[设置与智能分析报告实施记录](14-设置与智能分析报告实施记录.md)。
+# 2026-11-19 迭代接口补充
+
+以下接口均位于 `/api/v1`。除 `/health`、`/auth/status`、`/auth/bootstrap`、`/auth/login` 外，接口要求有效的 `webtest_session` Cookie；写请求还须带 `X-Webtest-Request: 1`。权限不足返回 403，跨工作空间资源按 404 处理。原有项目、用例、扫描、任务、报告接口在此权限条件下继续使用。
+
+| 方法 | 路径 | 请求 | 响应 / 用途 |
+| --- | --- | --- | --- |
+| GET | `/auth/status` | 无 | `{setupRequired,user,workspaces}`，判断初始化或登录状态 |
+| POST | `/auth/bootstrap` | `{username,password,workspaceName}` | 创建首位管理员和默认空间，设置会话 Cookie；仅允许一次 |
+| POST | `/auth/login` | `{username,password}` | 登录并设置会话 Cookie |
+| POST | `/auth/logout` | 无 | 删除会话并清除 Cookie |
+| GET | `/auth/workspaces` | 无 | 当前用户可访问的空间列表 |
+| POST | `/auth/workspaces` | `{name}` | 管理员创建空间，自动加入该空间 |
+| POST | `/auth/workspaces/{id}/switch` | 无 | 校验成员关系并切换当前会话空间 |
+| GET | `/auth/users` | 无 | 管理员列出当前空间成员 |
+| POST | `/auth/users` | `{username,password,role}`，`role=USER/ADMIN` | 管理员创建账号并加入当前空间 |
+| POST | `/auth/mcp-token/rotate` | 无 | 返回一次性明文 `{token}`，旧令牌失效 |
+| DELETE | `/auth/mcp-token` | 无 | 撤销当前用户和空间的令牌 |
+| GET | `/target-allowlist` | 无 | 读取内置和管理员配置的站点来源 |
+| POST | `/target-allowlist` | `{origin}`，公网 HTTPS 来源 | 管理员添加授权站点 |
+| DELETE | `/target-allowlist` | `{origin}` | 管理员删除自定义来源 |
+| GET | `/projects/{id}/dom-snapshots` | 无 | 返回 `{pagePath,scannedAt,totalElements,truncated}[]` |
+| GET | `/projects/{id}/dom-snapshot` | 可选 `pagePath` | 返回指定路径或最近一次 DOM 快照 |
+| POST | `/projects/{id}/cases/generate` | `{requirementText,maxCases,pagePath}` | 使用指定已保存快照生成待审核用例 |
+| GET | `/projects`、`/projects/{id}/cases`、`/projects/{id}/runs` | `page` 从 1 起、`size` 为 1–100 | `{items,page,size,total}`，数据库真实分页 |
+| GET | `/runs/{id}/report` | 无 | 新增 `projectName,caseTitle,pagePath,targetUrl`；步骤新增 `pageUrl,expectedSummary,actualSummary,failureStage`；分析状态含 `PENDING/RUNNING/READY/FAILED` |
+| POST | `/runs/{id}/report/ai-analysis` | 无 | 异步提交人工重试，立即返回带 `PENDING` 状态的报告 |
+| POST | `/runs/{id}/report/export?format=mdzip` | `{editedTitle,editedAnalysis}` | ZIP：`report.md` 和相对路径截图；原 `md/docx/pdf` 保留 |
+
+`/mcp` 使用独立 Bearer 令牌，不接受 Web Cookie 代替。令牌与当前用户及空间绑定；工具仍为只读 `get_dom_snapshot`、`analyze_run`。MCP 请求需同时接受 `application/json` 与 `text/event-stream`。

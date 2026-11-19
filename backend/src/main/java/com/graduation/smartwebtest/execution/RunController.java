@@ -50,7 +50,7 @@ public class RunController {
     @PostMapping("/runs/{runId}/report/ai-analysis")
     public ReportResponse analyze(@PathVariable long runId) {
         service.report(runId);
-        return analysis.generate(runId);
+        return analysis.regenerate(runId);
     }
 
     @PostMapping("/runs/{runId}/report/export")
@@ -61,12 +61,13 @@ public class RunController {
             request == null ? null : request.editedAnalysis());
         String contentType = switch (format) {
             case "md" -> "text/markdown; charset=UTF-8";
+            case "mdzip" -> "application/zip";
             case "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
             case "pdf" -> "application/pdf";
             default -> "application/octet-stream";
         };
         return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION,
-            "attachment; filename=webtest-report-" + runId + "." + format)
+            "attachment; filename=webtest-report-" + runId + "." + (format.equals("mdzip") ? "zip" : format))
             .header(HttpHeaders.CONTENT_TYPE, contentType).body(file);
     }
 

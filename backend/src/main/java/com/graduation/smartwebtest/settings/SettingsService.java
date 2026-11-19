@@ -1,6 +1,7 @@
 package com.graduation.smartwebtest.settings;
 
 import com.graduation.smartwebtest.api.ApiException;
+import com.graduation.smartwebtest.auth.AuthContext;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
@@ -63,11 +64,11 @@ public class SettingsService {
         int maxCases, boolean autoReport, String title) {}
 
     private Stored stored() {
-        return jdbc.queryForObject("SELECT * FROM app_settings WHERE id = 1", (rs, n) ->
+        return jdbc.queryForObject("SELECT * FROM workspace_settings WHERE workspace_id = ?", (rs, n) ->
             new Stored(rs.getString("ai_base_url"), rs.getString("ai_model"),
                 rs.getString("ai_key_cipher"), rs.getBoolean("vision_enabled"),
                 rs.getInt("max_cases"), rs.getBoolean("auto_ai_report"),
-                rs.getString("report_title")));
+                rs.getString("report_title")), AuthContext.current().workspaceId());
     }
 
     public AiConfig config() {
@@ -99,11 +100,11 @@ public class SettingsService {
         if (input.clearApiKey()) cipher = null;
         else if (input.apiKey() != null && !input.apiKey().isBlank())
             cipher = encrypt(input.apiKey().trim());
-        jdbc.update("UPDATE app_settings SET ai_base_url=?, ai_model=?, ai_key_cipher=?, " +
+        jdbc.update("UPDATE workspace_settings SET ai_base_url=?, ai_model=?, ai_key_cipher=?, " +
             "vision_enabled=?, max_cases=?, auto_ai_report=?, report_title=?, " +
-            "updated_at=UTC_TIMESTAMP(3) WHERE id=1",
+            "updated_at=UTC_TIMESTAMP(3) WHERE workspace_id=?",
             base, model, cipher, input.visionEnabled(), input.maxCases(),
-            input.autoAiReport(), title);
+            input.autoAiReport(), title, AuthContext.current().workspaceId());
         return view();
     }
 
