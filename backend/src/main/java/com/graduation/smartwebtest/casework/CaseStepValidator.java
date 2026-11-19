@@ -77,7 +77,7 @@ public class CaseStepValidator {
                     if (hasValue) string(params, "value", 500, true);
                     if (hasRef) secretRef(params, "secretRef");
                     if ("password".equalsIgnoreCase(target.type()) && !hasRef) {
-                        fail("密码输入框必须使用 TEST_SECRET_ 开头的密钥引用");
+                        fail("密码字段必须使用运行时数据引用或已有密钥引用");
                     }
                     expectOneOf(kind, "none", "fieldValue");
                     if (kind.equals("fieldValue")) {
@@ -218,7 +218,8 @@ public class CaseStepValidator {
 
     private static String secretRef(JsonNode object, String field) {
         String value = text(object, field, 64);
-        if (!value.matches("TEST_SECRET_[A-Z0-9_]{1,48}")) fail("密钥引用必须以 TEST_SECRET_ 开头");
+        if (!value.matches("(TEST_SECRET_|RUN_INPUT_)[A-Z0-9_]{1,48}"))
+            fail("测试数据引用格式不合法");
         return value;
     }
 

@@ -10,13 +10,14 @@ const expectedOptions: Record<string, string[]> = {
   check: ['checked'], uncheck: ['unchecked'], assertText: ['textVisible'], assertVisible: ['elementVisible'],
   assertUrlContains: ['urlContains'], waitForVisible: ['elementVisible'],
 };
+const isReference = (value: string) => /^(TEST_SECRET_|RUN_INPUT_)/.test(value);
 export function freshStep(action = 'click'): StepDraft {
   return { action, targetElementId: '', parameter: '', expectedKind: expectedOptions[action][0], expectedValue: '', match: 'contains' };
 }
 export function toStep(row: StepDraft): Step {
   let params: Record<string, string | number> = {};
   if (row.action === 'goto') params = { path: row.parameter };
-  if (row.action === 'fill') params = row.parameter.startsWith('TEST_SECRET_') ? { secretRef: row.parameter } : { value: row.parameter };
+  if (row.action === 'fill') params = isReference(row.parameter) ? { secretRef: row.parameter } : { value: row.parameter };
   if (row.action === 'selectOption' || row.action === 'assertUrlContains') params = { value: row.parameter };
   if (row.action === 'assertText') params = { value: row.parameter, match: row.match };
   if (row.action === 'waitForVisible' && row.parameter) params = { timeoutMs: Number(row.parameter) };
@@ -26,7 +27,7 @@ export function toStep(row: StepDraft): Step {
   if (row.expectedKind === 'urlContains') expected.value = ['assertUrlContains', 'goto'].includes(row.action) && !row.expectedValue ? row.parameter : row.expectedValue;
   if (row.expectedKind === 'fieldValue') {
     const value = row.expectedValue || (row.action === 'clear' ? '' : row.parameter);
-    if (value.startsWith('TEST_SECRET_')) expected.secretRef = value; else expected.value = value;
+    if (isReference(value)) expected.secretRef = value; else expected.value = value;
   }
   return { action: row.action, targetElementId: row.targetElementId || null, params, expected };
 }
@@ -51,7 +52,7 @@ export function StepEditor({ rows, snapshot, onChange }: { rows: StepDraft[]; sn
       <div className="step-number">{String(index + 1).padStart(2, '0')}</div><div className="step-fields">
         <div className="field-grid"><label>动作<Select value={row.action} options={Object.entries(actionLabels).map(([value, label]) => ({ value, label }))} onChange={action => update(index, { action, expectedKind: expectedOptions[action][0], parameter: '', targetElementId: '', expectedValue: '' })} /></label>
           <label>目标元素<Select value={row.targetElementId || undefined} placeholder="页面级动作无需选择" allowClear onChange={value => update(index, { targetElementId: value || '' })} disabled={['goto', 'assertUrlContains'].includes(row.action)} options={elementOptions} showSearch optionFilterProp="label" /></label></div>
-        {['goto', 'fill', 'selectOption', 'assertText', 'assertUrlContains', 'waitForVisible'].includes(row.action) && <label>{({ goto: '页面路径', fill: '输入值或 TEST_SECRET_ 引用', selectOption: '选项值', assertText: '待验证文本', assertUrlContains: 'URL 片段', waitForVisible: '超时毫秒（可选）' } as Record<string, string>)[row.action]}{row.action === 'selectOption'
+        {['goto', 'fill', 'selectOption', 'assertText', 'assertUrlContains', 'waitForVisible'].includes(row.action) && <label>{({ goto: '页面路径', fill: '输入值或运行时数据引用', selectOption: '选项值', assertText: '待验证文本', assertUrlContains: 'URL 片段', waitForVisible: '超时毫秒（可选）' } as Record<string, string>)[row.action]}{row.action === 'selectOption'
           ? <Select value={row.parameter || undefined} placeholder="先选择目标下拉框" onChange={value => update(index, { parameter: value })} options={elements.find(item => item.elementId === row.targetElementId)?.options.filter(option => option.value != null).map(option => ({ value: option.value, label: `${option.label} (${option.value})` })) ?? []} />
           : <Input value={row.parameter} onChange={event => update(index, { parameter: event.target.value })} placeholder={row.action === 'goto' ? '/login' : undefined} />}</label>}
         <div className="field-grid"><label>预期结果<Select value={row.expectedKind} onChange={expectedKind => update(index, { expectedKind, expectedValue: '' })} options={expectedOptions[row.action].map(value => ({ value, label: expectedLabels[value] }))} /></label>

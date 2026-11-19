@@ -37,6 +37,8 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
   const [runPage, setRunPage] = useState(1);
   const [runTotal, setRunTotal] = useState(0);
   const [selectedCase, setSelectedCase] = useState<TestCase | null>(null);
+  const [runSetup, setRunSetup] = useState<{ item: TestCase; approve: boolean; fields: { name: string; label: string }[] } | null>(null);
+  const [runInputs, setRunInputs] = useState<Record<string, string>>({});
   const [selectedReport, setSelectedReport] = useState<Report | null>(null);
   const [editedAnalysis, setEditedAnalysis] = useState('');
   const [editedReportTitle, setEditedReportTitle] = useState('Web 自动化测试报告');
@@ -189,15 +191,36 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
     const saved = await post<TestCase>(`/cases/${item.id}/approve`, { version: item.version });
     setSelectedCase(saved); await refreshCases(); messageApi.success('用例已审核，可执行');
   });
-  const startRun = (item: CaseSummary | TestCase, approveDraft = false) => act('run', async () => {
+  const submitRun = async (item: TestCase, approveDraft: boolean, inputs: Record<string, string>) => {
+    let version = item.version;
     if (approveDraft) {
       const approved = await post<TestCase>(`/cases/${item.id}/approve`, { version: item.version });
+      version = approved.version;
       setSelectedCase(approved);
+      setRunSetup(current => current?.item.id === item.id ? { ...current, item: approved, approve: false } : current);
       void refreshCases().catch(() => undefined);
     }
-    const run = await post<Run>(`/cases/${item.id}/runs`);
+    const run = await post<Run>(`/cases/${item.id}/runs`, { version, inputs });
+    setRunInputs({}); setRunSetup(null);
     setSelectedReport(null); setEditorOpen(false); setView('runs'); messageApi.success(`任务 #${run.id} 已提交`);
     await loadRuns(projectId, 1);
+  };
+  const startRun = (item: CaseSummary | TestCase, approveDraft = false) => act('run', async () => {
+    const detail = 'steps' in item ? item : await api<TestCase>(`/cases/${item.id}`);
+    const references = new Map<string, string>();
+    for (const step of detail.steps) {
+      const element = detail.elementMap.elements.find(candidate => candidate.elementId === step.targetElementId);
+      const name = element?.label || element?.ariaLabel || element?.placeholder || element?.name;
+      for (const reference of [step.params.secretRef, step.expected.secretRef]) {
+        if (typeof reference === 'string' && !references.has(reference)) {
+          references.set(reference, name || reference.replace(/^(RUN_INPUT_|TEST_SECRET_)/, '').replace(/_/g, ' '));
+        }
+      }
+    }
+    if (!references.size) return submitRun(detail, approveDraft, {});
+    setRunInputs({});
+    setRunSetup({ item: detail, approve: approveDraft,
+      fields: Array.from(references, ([name, label]) => ({ name, label })) });
   });
   const archiveCase = (item: TestCase) => act('archiveCase', async () => {
     const archived = await api<TestCase>(`/cases/${item.id}`, { method: 'DELETE' });
@@ -288,7 +311,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
     '如果客户端还没有配置此 MCP，先指导我添加连接。请勿索取或输出令牌。',
     `项目编号：${projectId || '<填写项目编号>'}。页面：${assistantSnapshot?.pagePath || '<填写页面路径>'}。`,
     '先调用 list_dom_snapshots 确认页面，再用 get_dom_snapshot 读取元素。若没有快照，请让我先在 WebTest 扫描该页。',
-    '根据快照和测试目标设计正常、异常或边界场景。需要登录时向我确认测试用户名、TEST_SECRET_ 变量名和预期结果，不要索取真实密码。',
+    '根据快照追问缺少的场景和预期结果。对账号、密码和可变表单数据使用 RUN_INPUT_ 开头的 secretRef，测试人员在工作台运行前填写实际值。',
     '对每条用例调用 import_case，通过 testCase 提交 title、requirementText、pagePath、steps。只使用快照里的元素 ID 和工具规定的动作。',
     '返回导入后的用例编号、标题与仍需补充的前置条件。我会在 WebTest 刷新列表，查看步骤并审核运行。',
   ].join('\n');
@@ -461,6 +484,24 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
       onSettings={() => { setGenerateOpen(false); setView('settings'); }}
       onSaved={refreshCases}
       onReview={item => { setGenerateOpen(false); void openEditor(item); }} />
+    <Modal title="填写本次运行数据" open={!!runSetup} zIndex={1200}
+      onCancel={() => { if (busy !== 'run') { setRunSetup(null); setRunInputs({}); } }}
+      onOk={() => runSetup && act('run', () => submitRun(runSetup.item, runSetup.approve,
+        Object.fromEntries(Object.entries(runInputs).filter(([, value]) => value.length > 0))))}
+      okText={runSetup?.approve ? '审核并启动' : '启动测试'} cancelText="取消"
+      confirmLoading={busy === 'run'} cancelButtonProps={{ disabled: busy === 'run' }} okButtonProps={{ disabled: runSetup?.fields.some(field =>
+        field.name.startsWith('RUN_INPUT_') && !runInputs[field.name]?.trim()) }}>
+      <p className="assistant-context">同一项数据在本次运行中可被多个步骤复用。输入值不会随用例保存。</p>
+      <Form layout="vertical">
+        {runSetup?.fields.map(field => <Form.Item key={field.name} label={field.label}
+          required={field.name.startsWith('RUN_INPUT_')}>
+          <Input.Password aria-label={field.label} autoComplete="off" maxLength={500}
+            placeholder={field.name.startsWith('RUN_INPUT_') ? '输入本次测试数据' : '可输入本次数据，留空使用旧配置'}
+            value={runInputs[field.name] ?? ''} onChange={event =>
+              setRunInputs(current => ({ ...current, [field.name]: event.target.value }))} />
+        </Form.Item>)}
+      </Form>
+    </Modal>
     <Modal title="新建工作空间" open={workspaceOpen} onCancel={() => { setWorkspaceOpen(false); setWorkspaceName(''); }}
       onOk={createWorkspace} okText="创建工作空间" cancelText="取消" confirmLoading={busy === 'workspace'}
       okButtonProps={{ disabled: !workspaceName.trim() }}>

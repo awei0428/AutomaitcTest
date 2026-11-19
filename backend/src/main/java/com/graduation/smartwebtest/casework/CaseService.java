@@ -90,7 +90,8 @@ public class CaseService {
             }
             validator.validate(draft.steps(), snapshot, project.baseUrl());
             for (TestStep step : draft.steps()) {
-                if (step.params().has("secretRef") && !approvedRefs.contains(step.params().get("secretRef").asText()))
+                String reference = step.params().path("secretRef").asText();
+                if (reference.startsWith("TEST_SECRET_") && !approvedRefs.contains(reference))
                     throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "SECRET_REFERENCE_UNCONFIRMED",
                         "模型生成了未经指定的密码引用。请在对话中明确提供 TEST_SECRET_ 变量名后重试");
             }

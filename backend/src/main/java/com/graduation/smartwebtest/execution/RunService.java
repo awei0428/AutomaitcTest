@@ -61,25 +61,18 @@ public class RunService {
         this.screenshotRoot = Paths.get(screenshotDir).toAbsolutePath().normalize();
     }
 
-    public RunResponse start(long caseId) {
+    public RunResponse start(long caseId, Integer version, java.util.Map<String, String> supplied) {
         CaseResponse testCase = cases.get(caseId);
         if (!"READY".equals(testCase.status())) throw new ApiException(HttpStatus.CONFLICT,
             "CASE_NOT_READY", "仅审核通过的用例可以执行");
+        if (version != null && version != testCase.version())
+            throw new ApiException(HttpStatus.CONFLICT, "CASE_VERSION_CONFLICT", "用例版本已变化，请重新打开后运行");
         ProjectResponse project = projects.get(Long.parseLong(testCase.projectId()));
         if (!"ACTIVE".equals(project.status())) throw new ApiException(HttpStatus.CONFLICT,
             "PROJECT_ARCHIVED", "已归档项目不能执行");
         urlPolicy.validateRequestUrl(testCase.elementMap().pageUrl(), project.baseUrl());
         validator.validate(testCase.steps(), testCase.elementMap(), project.baseUrl());
-        for (TestStep step : testCase.steps()) {
-            for (var input : java.util.List.of(step.params(), step.expected())) {
-                if (!input.has("secretRef")) continue;
-                String name = input.path("secretRef").asText();
-                String value = System.getenv(name);
-                if (value == null || value.isBlank()) {
-                    throw new ApiException(HttpStatus.CONFLICT, "TEST_SECRET_MISSING", "测试凭证未配置：" + name);
-                }
-            }
-        }
+        var inputs = resolveInputs(testCase, supplied == null ? java.util.Map.of() : supplied);
         if (workers.getActiveCount() >= 2 && workers.getQueue().remainingCapacity() == 0) {
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RUN_BUSY", "执行队列已满");
         }
@@ -88,13 +81,33 @@ public class RunService {
         try {
             workers.execute(() -> {
                 AuthContext.set(principal);
-                try { execute(id, project, testCase); }
+                try { execute(id, project, testCase, inputs); }
                 finally { AuthContext.clear(); }
             });
         } catch (RejectedExecutionException exception) {
             repository.finish(id, 0, 0, "执行队列已满", "任务未启动：执行队列已满");
         }
         return get(id);
+    }
+
+    private static java.util.Map<String, String> resolveInputs(CaseResponse testCase, java.util.Map<String, String> supplied) {
+        var inputs = new java.util.LinkedHashMap<String, String>();
+        for (TestStep step : testCase.steps()) {
+            for (var field : java.util.List.of(step.params(), step.expected())) {
+                if (!field.has("secretRef")) continue;
+                String name = field.path("secretRef").asText();
+                if (inputs.containsKey(name)) continue;
+                String value = supplied.get(name);
+                if (value == null && name.startsWith("TEST_SECRET_")) value = System.getenv(name);
+                if (value == null || value.isBlank() || value.length() > 500)
+                    throw new ApiException(HttpStatus.BAD_REQUEST, "RUN_INPUT_REQUIRED",
+                        "缺少测试数据或数据长度超出限制：" + name);
+                inputs.put(name, value);
+            }
+        }
+        if (!inputs.keySet().containsAll(supplied.keySet()))
+            throw new ApiException(HttpStatus.BAD_REQUEST, "RUN_INPUT_UNKNOWN", "包含当前用例没有声明的测试数据");
+        return java.util.Map.copyOf(inputs);
     }
 
     public RunResponse get(long id) {
@@ -136,7 +149,7 @@ public class RunService {
         }
     }
 
-    private void execute(long id, ProjectResponse project, CaseResponse testCase) {
+    private void execute(long id, ProjectResponse project, CaseResponse testCase, java.util.Map<String, String> inputs) {
         repository.start(id);
         int passed = 0;
         int failed = 0;
@@ -165,22 +178,23 @@ public class RunService {
                         TestStep step = testCase.steps().get(index);
                         long started = System.nanoTime();
                         try {
-                            actions.execute(page, step, testCase.elementMap(), project.baseUrl());
+                            actions.execute(page, step, testCase.elementMap(), project.baseUrl(), inputs);
                             passed++;
                             repository.addStep(id, index + 1, step.action(), step.targetElementId(),
                                 "PASSED", elapsed(started), "浏览器操作与断言通过", null,
-                                safePageUrl(page), expectedSummary(step), "已满足预期", null);
+                                inputs.isEmpty() ? safePageUrl(page) : null, expectedSummary(step), "已满足预期", null);
                         } catch (RuntimeException | AssertionError exception) {
                             failed++;
                             failure = "第 " + (index + 1) + " 步 " + step.action() + " 失败：" +
                                 safeReason(exception);
-                            String screenshot = capture(page, id, index + 1);
+                            String screenshot = inputs.isEmpty() ? capture(page, id, index + 1) : null;
                             repository.addStep(id, index + 1, step.action(), step.targetElementId(),
                                 "FAILED", elapsed(started), failure, screenshot,
-                                safePageUrl(page),
+                                inputs.isEmpty() ? safePageUrl(page) : null,
                                 exception instanceof BrowserActionEngine.TestAssertionError assertion
                                     ? assertion.expected() : expectedSummary(step),
-                                exception instanceof BrowserActionEngine.TestAssertionError assertion
+                                !inputs.isEmpty() ? "含私密测试数据，实际页面内容已隐藏" :
+                                    exception instanceof BrowserActionEngine.TestAssertionError assertion
                                     ? assertion.actual() : safeReason(exception),
                                 exception instanceof AssertionError ? "ASSERTION" :
                                     exception instanceof IllegalStateException ? "LOCATOR" : "ACTION");

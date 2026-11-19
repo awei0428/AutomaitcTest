@@ -34,7 +34,7 @@ public class BrowserActionEngine {
 
     public BrowserActionEngine(TargetUrlPolicy urlPolicy) { this.urlPolicy = urlPolicy; }
 
-    public void execute(Page page, TestStep step, DomScanResponse snapshot, String baseUrl) {
+    public void execute(Page page, TestStep step, DomScanResponse snapshot, String baseUrl, Map<String, String> inputs) {
         Map<String, DomElement> elements = snapshot.elements().stream()
             .collect(Collectors.toMap(DomElement::elementId, Function.identity()));
         Locator target = step.targetElementId() == null ? null : locate(page,
@@ -44,7 +44,7 @@ public class BrowserActionEngine {
             case "goto" -> page.navigate(urlPolicy.validatePagePath(baseUrl, params.get("path").asText()),
                 new Page.NavigateOptions().setTimeout(15_000));
             case "click" -> target.click();
-            case "fill" -> target.fill(value(params));
+            case "fill" -> target.fill(value(params, inputs));
             case "clear" -> target.clear();
             case "selectOption" -> target.selectOption(params.get("value").asText());
             case "check" -> target.check();
@@ -61,7 +61,7 @@ public class BrowserActionEngine {
             }
             default -> throw new IllegalStateException("不支持的测试动作");
         }
-        assertExpected(page, target, step.expected(), elements);
+        assertExpected(page, target, step.expected(), elements, inputs);
         urlPolicy.validateRequestUrl(page.url(), baseUrl);
     }
 
@@ -103,7 +103,7 @@ public class BrowserActionEngine {
     }
 
     private void assertExpected(Page page, Locator target, JsonNode expected,
-                                Map<String, DomElement> elements) {
+                                Map<String, DomElement> elements, Map<String, String> inputs) {
         String kind = expected.get("kind").asText();
         switch (kind) {
             case "none" -> { }
@@ -113,7 +113,7 @@ public class BrowserActionEngine {
                 .waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE).setTimeout(5000));
             case "fieldValue" -> {
                 String actual = target.inputValue();
-                if (!actual.equals(value(expected))) throw new TestAssertionError(
+                if (!actual.equals(value(expected, inputs))) throw new TestAssertionError(
                     "输入框内容与预期不符", "输入值已隐藏", "输入值已隐藏");
             }
             case "checked" -> {
@@ -147,10 +147,10 @@ public class BrowserActionEngine {
             shortText(value), safeUrl(page.url()));
     }
 
-    private static String value(JsonNode node) {
+    private static String value(JsonNode node, Map<String, String> inputs) {
         if (node.has("value")) return node.get("value").asText();
         String name = node.get("secretRef").asText();
-        String secret = System.getenv(name);
+        String secret = inputs.get(name);
         if (secret == null) throw new IllegalStateException("测试凭证未配置：" + name);
         return secret;
     }

@@ -2,6 +2,7 @@ package com.graduation.smartwebtest.execution;
 
 import com.graduation.smartwebtest.project.PageResponse;
 import java.net.URI;
+import java.util.Map;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpHeaders;
@@ -26,10 +27,13 @@ public class RunController {
     }
 
     public record ExportRequest(String editedTitle, String editedAnalysis) {}
+    public record StartRequest(Integer version, Map<String, String> inputs) {}
 
     @PostMapping("/cases/{caseId}/runs")
-    public ResponseEntity<RunResponse> start(@PathVariable long caseId) {
-        RunResponse created = service.start(caseId);
+    public ResponseEntity<RunResponse> start(@PathVariable long caseId,
+        @RequestBody(required = false) StartRequest request) {
+        RunResponse created = service.start(caseId, request == null ? null : request.version(),
+            request == null ? null : request.inputs());
         return ResponseEntity.accepted().location(URI.create("/api/v1/runs/" + created.id()))
             .body(created);
     }
