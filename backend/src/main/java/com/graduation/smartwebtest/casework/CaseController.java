@@ -36,6 +36,12 @@ public class CaseController {
         return ResponseEntity.status(201).body(service.generate(projectId, request));
     }
 
+    @PostMapping("/projects/{projectId}/cases/assistant")
+    public CaseConversation.Reply assistant(@PathVariable long projectId,
+        @Valid @RequestBody CaseConversation.Request request) {
+        return service.assist(projectId, request);
+    }
+
     @GetMapping("/projects/{projectId}/cases")
     public PageResponse<CaseSummary> list(@PathVariable long projectId,
         @RequestParam(defaultValue = "1") int page,

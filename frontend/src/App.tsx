@@ -3,6 +3,7 @@ import { Alert, Button, ConfigProvider, Empty, Form, Input, Modal, Pagination, P
 import type { ColumnsType } from 'antd/es/table';
 import { api, post, put, type AllowedTarget, type ApiError, type AuthStatus, type CaseSummary, type DomElement, type Page, type Project, type Report, type Run, type Settings, type Snapshot, type SnapshotSummary, type TestCase, type UserInfo } from './api';
 import { actionLabels, freshStep, fromStep, StepEditor, toStep, type StepDraft } from './StepEditor';
+import CaseAssistant from './CaseAssistant';
 
 type View = 'projects' | 'page' | 'cases' | 'runs' | 'members' | 'settings';
 const pages = ['/login', '/checkboxes', '/dropdown', '/add_remove_elements/', '/dynamic_controls', '/tables'];
@@ -42,9 +43,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
   const [settings, setSettings] = useState<Settings | null>(null);
   const [savedSettings, setSavedSettings] = useState<Settings | null>(null);
   const [generateOpen, setGenerateOpen] = useState(false);
-  const [generateError, setGenerateError] = useState('');
   const [apiKeyInput, setApiKeyInput] = useState('');
-  const [generateRequirement, setGenerateRequirement] = useState('');
   const [editorOpen, setEditorOpen] = useState(false);
   const [projectOpen, setProjectOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
@@ -65,6 +64,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
   const [resetMember, setResetMember] = useState<UserInfo | null>(null);
   const [resetValue, setResetValue] = useState('');
   const [workspaceName, setWorkspaceName] = useState('');
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [mcpToken, setMcpToken] = useState('');
   const [tourOpen, setTourOpen] = useState(() => window.localStorage.getItem(`webtest-tour-${session.user?.userId}-${session.user?.workspaceId}`) !== 'done');
   const [messageApi, contextHolder] = message.useMessage();
@@ -122,8 +122,11 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
   useEffect(() => { if (projectId) loadProjectData(projectId).catch(error => setNotice(errorText(error))); }, [projectId, loadProjectData]);
   useEffect(() => {
     if (!projectId || !pagePath) { setSnapshot(null); return; }
-    api<Snapshot>(`/projects/${projectId}/dom-snapshot?pagePath=${encodeURIComponent(pagePath)}`)
-      .then(setSnapshot).catch(() => setSnapshot(null));
+    const controller = new AbortController();
+    api<Snapshot>(`/projects/${projectId}/dom-snapshot?pagePath=${encodeURIComponent(pagePath)}`, { signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted) setSnapshot(data); })
+      .catch(() => { if (!controller.signal.aborted) setSnapshot(null); });
+    return () => controller.abort();
   }, [projectId, pagePath]);
   useEffect(() => {
     api<AllowedTarget[]>('/target-allowlist').then(setAllowedTargets).catch(() => undefined);
@@ -186,10 +189,15 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
     const saved = await post<TestCase>(`/cases/${item.id}/approve`, { version: item.version });
     setSelectedCase(saved); await refreshCases(); messageApi.success('用例已审核，可执行');
   });
-  const startRun = (item: CaseSummary | TestCase) => act('run', async () => {
+  const startRun = (item: CaseSummary | TestCase, approveDraft = false) => act('run', async () => {
+    if (approveDraft) {
+      const approved = await post<TestCase>(`/cases/${item.id}/approve`, { version: item.version });
+      setSelectedCase(approved);
+      void refreshCases().catch(() => undefined);
+    }
     const run = await post<Run>(`/cases/${item.id}/runs`);
-    await loadRuns(projectId, 1);
     setSelectedReport(null); setEditorOpen(false); setView('runs'); messageApi.success(`任务 #${run.id} 已提交`);
+    await loadRuns(projectId, 1);
   });
   const archiveCase = (item: TestCase) => act('archiveCase', async () => {
     const archived = await api<TestCase>(`/cases/${item.id}`, { method: 'DELETE' });
@@ -259,7 +267,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
   });
   const createWorkspace = () => act('workspace', async () => {
     await post('/auth/workspaces', { name: workspaceName.trim() });
-    setWorkspaceName(''); await refreshSession(); messageApi.success('工作空间已创建');
+    setWorkspaceName(''); setWorkspaceOpen(false); await refreshSession(); messageApi.success('工作空间已创建，可在顶部切换');
   });
   const switchWorkspace = (id: string) => act('workspace', async () => {
     await post(`/auth/workspaces/${id}/switch`); await refreshSession();
@@ -273,17 +281,20 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
     await api('/auth/mcp-token', { method: 'DELETE' }); setMcpToken('');
     messageApi.success('当前工作空间的 MCP 令牌已撤销');
   });
-  const generateCases = () => act('generate', async () => {
-    setGenerateError('');
-    try {
-      const result = await post<{ cases: CaseSummary[] }>(`/projects/${projectId}/cases/generate`,
-        { requirementText: generateRequirement, pagePath: snapshot?.pagePath });
-      setGenerateRequirement(''); setGenerateOpen(false);
-      messageApi.success(`已生成 ${result.cases.length} 条待审核用例`);
-      await refreshCases();
-    } catch (error) {
-      setGenerateError(errorText(error));
-    }
+  const assistantSnapshot = project?.id === projectId && snapshot?.pagePath === pagePath ? snapshot : null;
+  const mcpPrompt = [
+    '请连接本机 WebTest MCP 并为已授权的页面设计功能测试。',
+    '使用 Streamable HTTP，地址 http://127.0.0.1:9000/mcp。Bearer 令牌由我在客户端的安全配置中填入。',
+    '如果客户端还没有配置此 MCP，先指导我添加连接。请勿索取或输出令牌。',
+    `项目编号：${projectId || '<填写项目编号>'}。页面：${assistantSnapshot?.pagePath || '<填写页面路径>'}。`,
+    '先调用 list_dom_snapshots 确认页面，再用 get_dom_snapshot 读取元素。若没有快照，请让我先在 WebTest 扫描该页。',
+    '根据快照和测试目标设计正常、异常或边界场景。需要登录时向我确认测试用户名、TEST_SECRET_ 变量名和预期结果，不要索取真实密码。',
+    '对每条用例调用 import_case，通过 testCase 提交 title、requirementText、pagePath、steps。只使用快照里的元素 ID 和工具规定的动作。',
+    '返回导入后的用例编号、标题与仍需补充的前置条件。我会在 WebTest 刷新列表，查看步骤并审核运行。',
+  ].join('\n');
+  const copyMcpPrompt = () => act('copy-mcp', async () => {
+    await navigator.clipboard.writeText(mcpPrompt);
+    messageApi.success('已复制连接与导入指令');
   });
   const generateReport = () => act('generateReport', async () => {
     if (!selectedReport) return;
@@ -332,6 +343,10 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
     { title: '操作', width: 100, render: (_, item) => <Button size="small" disabled={!item.finishedAt} onClick={() => showReport(item)}>查看报告</Button> },
   ];
   const editorSnapshot = selectedCase?.elementMap ?? snapshot;
+  const hasUnsavedCaseChanges = !!selectedCase && (
+    draftTitle !== selectedCase.title || requirement !== selectedCase.requirementText ||
+    JSON.stringify(draftSteps) !== JSON.stringify(selectedCase.steps.map(fromStep))
+  );
   const aiReady = !!(savedSettings?.apiKeyConfigured && savedSettings.aiBaseUrl && savedSettings.aiModel);
   const isAdmin = session.user?.role === 'ADMIN';
   const modelDirty = !!apiKeyInput || savedSettings?.aiBaseUrl !== settings?.aiBaseUrl || savedSettings?.aiModel !== settings?.aiModel;
@@ -362,7 +377,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
        <div className="topbar-actions"><Select className="workspace-picker" aria-label="切换工作空间" value={String(session.user?.workspaceId)} onChange={switchWorkspace} options={session.workspaces.map(item => ({ value: item.id, label: item.name }))} /><Select className="project-picker" value={projectId || undefined} placeholder="选择项目" onChange={setProjectId} options={[...projects, ...(project && !projects.some(item => item.id === project.id) ? [project] : [])].map(item => ({ value: item.id, label: item.name }))} /><button className="theme-toggle" type="button" aria-label={`切换到${colorMode === 'dark' ? '浅色' : '深色'}界面`} aria-pressed={colorMode === 'dark'} onClick={() => setColorMode(current => current === 'dark' ? 'light' : 'dark')}><span className="theme-toggle-glyph" aria-hidden="true" />{colorMode === 'dark' ? '深色' : '浅色'}</button><Button size="small" onClick={logout}>{session.user?.username} · 退出</Button></div>
     </header><div className="content">
       {notice && <Alert className="notice" type="error" showIcon message={notice} closable onClose={() => setNotice('')} />}
-      {view === 'projects' && <><div className="page-heading"><div><h1>测试项目</h1><p>管理目标站点，并从一个页面开始扫描。</p></div><Button type="primary" onClick={() => openProjectEditor()}>新建项目</Button></div>
+      {view === 'projects' && <><div className="page-heading"><div><h1>测试项目</h1><p>管理目标站点，并从一个页面开始扫描。</p></div><Space wrap>{isAdmin && <Button onClick={() => setWorkspaceOpen(true)}>新建工作空间</Button>}<Button type="primary" onClick={() => openProjectEditor()}>新建项目</Button></Space></div>
         <div className="project-grid">{projects.map(item => <button key={item.id} className={`project-tile ${item.id === projectId ? 'selected' : ''}`} onClick={() => { setProjectId(item.id); setView('page'); }}>
           <span className="tile-top"><span className="tile-icon">{item.name.slice(0, 1)}</span><Status value={item.status} /></span>
           <strong>{item.name}</strong><span className="mono tile-url">{item.baseUrl}</span><span className="tile-description">{item.description || '暂无项目说明'}</span>
@@ -378,7 +393,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
           <div className="table-foot">页面共有 {snapshot.totalElements} 个交互元素；拦截了 {snapshot.blockedRequests} 个非授权请求。</div>
           <Button className="next-action" onClick={() => { setView('cases'); openEditor(); }}>基于此页面编写用例</Button>
         </> : <div className="quiet-empty"><Empty description="先选择页面路径并执行扫描，元素会显示在这里。" /></div>}</>}
-      {view === 'cases' && <><div className="page-heading"><div><h1>测试用例</h1><p>当前页面快照 <span className="mono">{snapshot?.pagePath || '未选择'}</span></p></div><Space wrap><Button disabled={!projectId} onClick={() => act('cases', refreshCases)}>刷新</Button><Button onClick={() => setGenerateOpen(true)}>智能生成</Button><Button type="primary" disabled={!snapshot} onClick={() => openEditor()}>编写用例</Button></Space></div>
+      {view === 'cases' && <><div className="page-heading"><div><h1>测试用例</h1><p>当前页面快照 <span className="mono">{assistantSnapshot?.pagePath || '未选择'}</span></p></div><Space wrap><Button disabled={!projectId} onClick={() => act('cases', refreshCases)}>刷新</Button><Button onClick={() => setGenerateOpen(true)}>测试助手</Button><Button type="primary" disabled={!assistantSnapshot} onClick={() => openEditor()}>编写用例</Button></Space></div>
         <Table className="data-table" rowKey="id" columns={caseColumns} dataSource={cases} loading={busy === 'cases'} pagination={{ current: casePage, pageSize: 15, total: caseTotal, showSizeChanger: false, onChange: page => void loadCases(projectId, page) }} scroll={{ x: 850 }} locale={{ emptyText: '暂无用例。先扫描页面，再编写测试步骤。' }} /></>}
       {view === 'runs' && <><div className="page-heading"><div><h1>执行记录</h1><p>结果来自独立 Chromium 任务；失败时保留步骤与截图。</p></div><Button onClick={() => projectId && loadProjectData(projectId)}>刷新记录</Button></div>
         <Table className="data-table" rowKey="id" columns={runColumns} dataSource={runs} pagination={{ current: runPage, pageSize: 15, total: runTotal, showSizeChanger: false, onChange: page => void loadRuns(projectId, page) }} scroll={{ x: 700 }} locale={{ emptyText: '尚无执行记录。审核用例后启动测试。' }} />
@@ -408,15 +423,15 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
             <Form layout="vertical"><Form.Item label="报告标题"><Input disabled={!isAdmin} value={settings.reportTitle} onChange={event => setSettings({ ...settings, reportTitle: event.target.value })} maxLength={150} /></Form.Item></Form>
             {isAdmin && <Button loading={busy === 'settings'} onClick={saveCaseSettings}>保存用例与报告设置</Button>}</section>
           <section className="settings-panel"><h2>MCP Agent 通道</h2><p className="settings-help">使用当前工作空间的 MCP 令牌连接 Agent。Agent 可以读取页面快照和报告，并导入测试用例草稿。</p>
-            <ol className="setup-steps"><li>在支持 Streamable HTTP 的客户端中填入 <code>http://127.0.0.1:9000/mcp</code>。</li><li>生成当前空间令牌，在客户端配置 <code>Authorization: Bearer &lt;令牌&gt;</code>。</li><li>先在页面结构中扫描目标页面。告诉 Agent 项目编号和路径，请它读取 <code>get_dom_snapshot</code> 后通过 <code>import_case</code> 导入用例。</li><li>回到测试用例列表，刷新并查看来源为 MCP 的草稿。审核后点击执行。</li></ol>
+            <ol className="setup-steps"><li>生成当前空间令牌。在 Agent 客户端配置 Streamable HTTP 地址 <code>http://127.0.0.1:9000/mcp</code> 和 <code>Authorization: Bearer &lt;令牌&gt;</code>。</li><li>扫描目标页面，然后复制下方指令到 Agent 对话，让它读取 DOM、设计用例并导入。</li><li>回到测试用例列表刷新，打开来源为 MCP 的草稿，查看步骤并审核运行。</li></ol>
             <Space wrap><Button loading={busy === 'mcp'} onClick={rotateMcpToken}>生成或轮换令牌</Button><Popconfirm title="撤销当前工作空间令牌？" onConfirm={revokeMcpToken}><Button danger>撤销令牌</Button></Popconfirm></Space>
             {mcpToken && <div className="token-once"><strong>请立即复制，离开页面后无法再次查看</strong><Space.Compact className="setting-input-row"><Input.Password readOnly value={mcpToken} /><Button onClick={() => void navigator.clipboard.writeText(mcpToken).then(() => messageApi.success('已复制令牌'))}>复制</Button></Space.Compact></div>}
+            <div className="mcp-prompt">
+              <label htmlFor="mcp-agent-prompt">Agent 连接与导入指令</label>
+              <Input.TextArea id="mcp-agent-prompt" readOnly value={mcpPrompt} rows={5} />
+              <Button loading={busy === 'copy-mcp'} onClick={copyMcpPrompt}>复制 Agent 指令</Button>
+            </div>
           </section>
-          <section className="settings-panel"><h2>工作空间</h2>
-            <div className="allowlist">{session.workspaces.map(item => <div key={item.id}><span>{item.name}</span><span>{item.role === 'ADMIN' ? '管理员' : '普通用户'}</span>{String(session.user?.workspaceId) !== item.id && <Button size="small" onClick={() => switchWorkspace(item.id)}>切换</Button>}</div>)}</div>
-            {isAdmin && <><h3>创建工作空间</h3><Space.Compact className="setting-input-row"><Input value={workspaceName} onChange={event => setWorkspaceName(event.target.value)} placeholder="工作空间名称" /><Button loading={busy === 'workspace'} onClick={createWorkspace}>创建</Button></Space.Compact></>}
-          </section>
-          <section className="settings-panel"><h2>运行信息</h2><div className="setting-facts"><div>浏览器<strong>{settings.browser}</strong></div><div>执行 / 扫描并发<strong>{settings.runConcurrency} / {settings.scanConcurrency}</strong></div><div>默认等待<strong>{settings.defaultTimeoutMs} ms</strong></div></div></section>
         </div> : <Empty description="设置尚未加载，请确认后端服务已启动" />}
       </>}
       {view === 'members' && isAdmin && <>
@@ -439,13 +454,17 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
       <p>重置后，此账号需用新密码登录，旧 MCP 令牌会失效。</p>
       <Input.Password aria-label="新密码" value={resetValue} onChange={event => setResetValue(event.target.value)} placeholder="新密码，至少 10 位" autoComplete="new-password" />
     </Modal>
-    <Modal title="生成测试用例" open={generateOpen} onCancel={() => { setGenerateOpen(false); setGenerateError(''); }} onOk={generateCases} okText="生成草稿" confirmLoading={busy === 'generate'} okButtonProps={{ disabled: !snapshot || !aiReady || !generateRequirement.trim() }}>
-      {!snapshot && <p>请先扫描或选择一个页面快照。</p>}
-      {!aiReady && <p>模型未配置。<Button type="link" onClick={() => { setGenerateOpen(false); setView('settings'); }}>打开设置</Button></p>}
-      {snapshot && <p>页面快照 <code>{snapshot.pagePath}</code></p>}
-      <Input.TextArea aria-label="测试需求" value={generateRequirement} onChange={event => setGenerateRequirement(event.target.value)} maxLength={2000} rows={4} placeholder="描述要验证的行为和预期结果" />
-      {generateError && <Alert className="notice" type="error" showIcon message={generateError} />}
-      {busy === 'generate' && <p>正在等待模型生成草稿。</p>}
+    <CaseAssistant key={`${projectId}:${assistantSnapshot?.pagePath ?? ''}:${assistantSnapshot?.scannedAt ?? ''}`}
+      open={generateOpen} projectId={projectId} snapshot={assistantSnapshot} configured={aiReady}
+      onClose={() => setGenerateOpen(false)}
+      onScan={() => { setGenerateOpen(false); setView('page'); }}
+      onSettings={() => { setGenerateOpen(false); setView('settings'); }}
+      onSaved={refreshCases}
+      onReview={item => { setGenerateOpen(false); void openEditor(item); }} />
+    <Modal title="新建工作空间" open={workspaceOpen} onCancel={() => { setWorkspaceOpen(false); setWorkspaceName(''); }}
+      onOk={createWorkspace} okText="创建工作空间" cancelText="取消" confirmLoading={busy === 'workspace'}
+      okButtonProps={{ disabled: !workspaceName.trim() }}>
+      <Input aria-label="工作空间名称" value={workspaceName} onChange={event => setWorkspaceName(event.target.value)} maxLength={100} placeholder="工作空间名称" />
     </Modal>
     <Modal title={editingProject ? '管理测试项目' : '新建测试项目'} open={projectOpen} onCancel={() => setProjectOpen(false)} onOk={saveProject} okText={editingProject ? '保存修改' : '创建项目'} confirmLoading={busy === 'project'}
       footer={(_, { OkBtn, CancelBtn }) => <div className="project-modal-footer">{editingProject?.status === 'ACTIVE' && <Popconfirm title="归档此项目？" description="历史用例与报告会保留。" onConfirm={() => archiveProject(editingProject)}><Button danger>归档项目</Button></Popconfirm>}<Space><CancelBtn /><OkBtn /></Space></div>}>
@@ -462,6 +481,9 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
         <div className="editor-actions"><span>步骤会在服务端再次校验；密码仅接受环境变量引用。</span><Space>
           <Button onClick={() => setEditorOpen(false)}>关闭</Button>
           {selectedCase?.status === 'DRAFT' && <Button onClick={() => approve(selectedCase)} loading={busy === 'approve'}>审核用例</Button>}
+          {selectedCase?.status === 'DRAFT' && selectedCase.source !== 'MANUAL' && <Button
+            disabled={hasUnsavedCaseChanges || busy === 'approve'} onClick={() => startRun(selectedCase, true)}
+            loading={busy === 'run'}>审核并运行</Button>}
           {selectedCase?.status === 'READY' && <Button onClick={() => startRun(selectedCase)} loading={busy === 'run'}>执行用例</Button>}
           {selectedCase && selectedCase.status !== 'ARCHIVED' && <Popconfirm title="归档此用例？" description="历史执行结果会保留。" onConfirm={() => archiveCase(selectedCase)}><Button danger>归档</Button></Popconfirm>}
           {selectedCase?.status !== 'ARCHIVED' && <Button type="primary" onClick={saveCase} loading={busy === 'save'}>保存草稿</Button>}

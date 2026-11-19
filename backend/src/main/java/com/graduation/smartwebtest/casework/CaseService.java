@@ -77,12 +77,23 @@ public class CaseService {
         String requirement = requirement(request.requirementText());
         byte[] screenshot = ai.visionEnabled() ? domScanService.captureForAi(projectId, snapshot.pagePath()) : null;
         List<CaseGenerationParser.Draft> drafts = parser.parse(
-            aiClient.generate(requirement, snapshot, maxCases, screenshot), maxCases);
+            aiClient.generate(requirement, snapshot, maxCases, screenshot, request.history()), maxCases);
+        var approvedRefs = new java.util.HashSet<String>();
+        var refPattern = java.util.regex.Pattern.compile("\\bTEST_SECRET_[A-Z0-9_]{1,48}\\b");
+        refPattern.matcher(requirement).results().forEach(match -> approvedRefs.add(match.group()));
+        if (request.history() != null) request.history().stream().filter(turn -> "user".equals(turn.role()))
+            .flatMap(turn -> refPattern.matcher(turn.content()).results())
+            .forEach(match -> approvedRefs.add(match.group()));
         for (CaseGenerationParser.Draft draft : drafts) {
             if (!draft.pagePath().equals(snapshot.pagePath())) {
                 throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_MODEL_OUTPUT", "模型页面路径与快照不一致");
             }
             validator.validate(draft.steps(), snapshot, project.baseUrl());
+            for (TestStep step : draft.steps()) {
+                if (step.params().has("secretRef") && !approvedRefs.contains(step.params().get("secretRef").asText()))
+                    throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "SECRET_REFERENCE_UNCONFIRMED",
+                        "模型生成了未经指定的密码引用。请在对话中明确提供 TEST_SECRET_ 变量名后重试");
+            }
         }
         List<CaseSummary> saved = transactions.execute(status -> {
             List<CaseSummary> result = new ArrayList<>();
@@ -94,6 +105,13 @@ public class CaseService {
             return result;
         });
         return new GeneratedCasesResponse(saved, List.of());
+    }
+
+    public CaseConversation.Reply assist(long projectId, CaseConversation.Request request) {
+        ProjectResponse project = activeProject(projectId);
+        DomScanResponse snapshot = currentSnapshot(projectId, request.pagePath());
+        targetUrlPolicy.validateRequestUrl(snapshot.pageUrl(), project.baseUrl());
+        return aiClient.suggest(request.message(), snapshot, request.history());
     }
 
     public CaseResponse get(long caseId) {
