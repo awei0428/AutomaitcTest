@@ -75,7 +75,7 @@ public class SettingsService {
         Stored row = stored();
         return new AiConfig(row.base().isBlank() ? envBase : row.base(),
             row.model().isBlank() ? envModel : row.model(),
-            row.cipher() == null ? envKey : decrypt(row.cipher()),
+            row.cipher() == null ? (row.base().isBlank() || row.base().equals(envBase) ? envKey : "") : decrypt(row.cipher()),
             row.vision(), row.autoReport(), row.maxCases(), row.title());
     }
 
@@ -97,6 +97,12 @@ public class SettingsService {
         if (input.apiKey() != null && input.apiKey().length() > 1000) invalid("API Key 过长");
         Stored old = stored();
         String cipher = old.cipher();
+        String previousBase = old.base().isBlank() ? envBase : old.base();
+        String nextBase = base.isBlank() ? envBase : base;
+        if (!nextBase.equals(previousBase) && !input.clearApiKey() &&
+            (input.apiKey() == null || input.apiKey().isBlank()) &&
+            (cipher != null || !envKey.isBlank()))
+            invalid("更换接口基址时，请填写新接口的 API Key");
         if (input.clearApiKey()) cipher = null;
         else if (input.apiKey() != null && !input.apiKey().isBlank())
             cipher = encrypt(input.apiKey().trim());

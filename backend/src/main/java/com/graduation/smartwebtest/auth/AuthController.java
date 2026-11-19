@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -25,6 +26,8 @@ public class AuthController {
 
     public record Credentials(String username, String password, String workspaceName) {}
     public record NewUser(String username, String password, String role) {}
+    public record MemberRole(String role) {}
+    public record MemberPassword(String password) {}
     public record WorkspaceName(String name) {}
     public record Status(boolean setupRequired, AuthContext.Principal user,
                          List<AuthService.WorkspaceInfo> workspaces) {}
@@ -81,6 +84,18 @@ public class AuthController {
     @PostMapping("/users")
     public AuthService.UserInfo createUser(@RequestBody NewUser input) {
         return auth.createUser(input.username(), input.password(), input.role());
+    }
+
+    @PutMapping("/users/{id}/role")
+    public Map<String, Boolean> updateRole(@PathVariable long id, @RequestBody MemberRole input) {
+        auth.updateRole(id, input.role());
+        return Map.of("updated", true);
+    }
+
+    @PutMapping("/users/{id}/password")
+    public Map<String, Boolean> resetPassword(@PathVariable long id, @RequestBody MemberPassword input) {
+        auth.resetPassword(id, input.password());
+        return Map.of("updated", true);
     }
 
     @PostMapping("/mcp-token/rotate")

@@ -44,11 +44,20 @@ public class CaseService {
 
     @Transactional
     public CaseResponse createManual(long projectId, CaseRequest request) {
+        return createDraft(projectId, request, "MANUAL");
+    }
+
+    @Transactional
+    public CaseResponse importFromAgent(long projectId, CaseRequest request) {
+        return createDraft(projectId, request, "MCP");
+    }
+
+    private CaseResponse createDraft(long projectId, CaseRequest request, String source) {
         ProjectResponse project = activeProject(projectId);
         DomScanResponse snapshot = currentSnapshot(projectId, request.pagePath());
         validator.validate(request.steps(), snapshot, project.baseUrl());
         long id = repository.create(projectId, title(request.title()), requirement(request.requirementText()),
-            request.pagePath(), snapshot, request.steps(), "MANUAL");
+            request.pagePath(), snapshot, request.steps(), source);
         return get(id);
     }
 

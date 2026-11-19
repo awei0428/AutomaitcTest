@@ -121,12 +121,49 @@ public class AuthService {
     public UserInfo createUser(String username, String password, String role) {
         long workspaceId = AuthContext.admin().workspaceId();
         validateCredentials(username, password);
-        if (!List.of("USER", "ADMIN").contains(role)) invalid("角色不合法");
+        if (!"USER".equals(role) && !"ADMIN".equals(role)) invalid("角色不合法");
         if (jdbc.queryForObject("SELECT COUNT(*) FROM app_user WHERE username=?", Long.class, username) > 0)
             throw new ApiException(HttpStatus.CONFLICT, "USERNAME_EXISTS", "用户名已存在");
         long id = insertUser(username, password);
         jdbc.update("INSERT INTO workspace_member(workspace_id,user_id,role) VALUES (?,?,?)", workspaceId, id, role);
         return new UserInfo(Long.toString(id), username, role, "ACTIVE");
+    }
+
+    @Transactional
+    public void updateRole(long userId, String role) {
+        long workspaceId = managedWorkspace(userId);
+        if (!"USER".equals(role) && !"ADMIN".equals(role)) invalid("角色不合法");
+        jdbc.update("UPDATE workspace_member SET role=? WHERE user_id=? AND workspace_id=?",
+            role, userId, workspaceId);
+    }
+
+    @Transactional
+    public void resetPassword(long userId, String password) {
+        managedWorkspace(userId);
+        if (password == null || password.length() < 10 || password.length() > 128)
+            invalid("密码需为 10–128 位");
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM workspace_member WHERE user_id=?",
+            Long.class, userId) != 1)
+            throw new ApiException(HttpStatus.CONFLICT, "SHARED_ACCOUNT",
+                "该账号属于多个工作空间，不能在单个空间中重置其密码");
+        jdbc.update("UPDATE app_user SET password_hash=? WHERE id=?", hashPassword(password), userId);
+        jdbc.update("DELETE FROM auth_session WHERE user_id=?", userId);
+        jdbc.update("DELETE FROM mcp_access_token WHERE user_id=?", userId);
+    }
+
+    private long managedWorkspace(long userId) {
+        AuthContext.Principal admin = AuthContext.admin();
+        long workspaceId = admin.workspaceId();
+        if (admin.userId() == userId)
+            throw new ApiException(HttpStatus.CONFLICT, "SELF_MANAGEMENT", "请由其他管理员管理此账号");
+        jdbc.queryForObject("SELECT id FROM workspace WHERE id=? FOR UPDATE", Long.class, workspaceId);
+        if (jdbc.query("SELECT role FROM workspace_member WHERE user_id=? AND workspace_id=? FOR UPDATE",
+            (rs, row) -> rs.getString(1), admin.userId(), workspaceId).stream().noneMatch("ADMIN"::equals))
+            throw new ApiException(HttpStatus.FORBIDDEN, "ADMIN_REQUIRED", "需要工作空间管理员权限");
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM workspace_member WHERE user_id=? AND workspace_id=?",
+            Long.class, userId, workspaceId) == 0)
+            throw new ApiException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "当前空间没有该成员");
+        return workspaceId;
     }
 
     @Transactional
