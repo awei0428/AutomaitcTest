@@ -5,8 +5,8 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 $runtimeDir = Join-Path $projectRoot 'data/runtime'
 $logDir = Join-Path $runtimeDir 'logs'
 $backendUrl = 'http://127.0.0.1:9000/api/v1/health'
-$frontendUrl = 'http://127.0.0.1:4173'
 $targetUrl = 'http://127.0.0.1:5000'
+$frontendPortCandidates = @(4173, 5173, 3000, 5500, 8500)
 
 function Require-Command([string]$name) {
     if (-not (Get-Command $name -ErrorAction SilentlyContinue)) {
@@ -37,6 +37,29 @@ function Port-Owner([int]$port) {
         Select-Object -First 1
     if ($listener) { return $listener.OwningProcess }
     return $null
+}
+
+function Port-Available([int]$port) {
+    $listener = $null
+    try {
+        $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Parse('127.0.0.1'), $port)
+        $listener.Start()
+        return $true
+    } catch {
+        return $false
+    } finally {
+        if ($listener) { $listener.Stop() }
+    }
+}
+
+function Get-SystemPort {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Parse('127.0.0.1'), 0)
+    try {
+        $listener.Start()
+        return ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
+    } finally {
+        $listener.Stop()
+    }
 }
 
 function Assert-ProjectPort([int]$port, [string]$marker) {
@@ -131,18 +154,39 @@ if (Http-Ready $backendUrl '"status":"UP"') {
     Write-Host '后端已就绪：127.0.0.1:9000'
 }
 
-if (Http-Ready $frontendUrl '<div id="root"></div>') {
-    Assert-ProjectPort 4173 (Join-Path $projectRoot 'frontend')
-    Write-Host '前端已在运行：127.0.0.1:4173'
-} else {
-    if (Port-Owner 4173) { throw '4173 端口被其他进程占用。请关闭占用进程后重试。' }
-    Start-Worker 'frontend' (Join-Path $PSScriptRoot 'run-frontend.ps1')
-    Wait-Until { Http-Ready $frontendUrl '<div id="root"></div>' } 60 '前端'
-    Write-Host '前端已就绪：127.0.0.1:4173'
+$frontendPort = $null
+foreach ($candidate in $frontendPortCandidates) {
+    $candidateUrl = "http://127.0.0.1:$candidate"
+    if (Http-Ready $candidateUrl '<div id="root"></div>') {
+        $ownerId = Port-Owner $candidate
+        $owner = if ($ownerId) { Get-CimInstance Win32_Process -Filter "ProcessId = $ownerId" } else { $null }
+        if ($owner -and $owner.CommandLine -like "*$(Join-Path $projectRoot 'frontend')*") {
+            $frontendPort = $candidate
+            Write-Host "前端已在运行：127.0.0.1:$frontendPort"
+            break
+        }
+    }
 }
 
+if (-not $frontendPort) {
+    foreach ($candidate in $frontendPortCandidates) {
+        if (Port-Available $candidate) {
+            $frontendPort = $candidate
+            break
+        }
+    }
+    if (-not $frontendPort) { $frontendPort = Get-SystemPort }
+    $env:FRONTEND_PORT = [string]$frontendPort
+    $frontendUrl = "http://127.0.0.1:$frontendPort"
+    Write-Host "正在使用可用端口 $frontendPort 启动前端..."
+    Start-Worker 'frontend' (Join-Path $PSScriptRoot 'run-frontend.ps1')
+    Wait-Until { Http-Ready $frontendUrl '<div id="root"></div>' } 60 '前端'
+    Write-Host "前端已就绪：127.0.0.1:$frontendPort"
+}
+$frontendUrl = "http://127.0.0.1:$frontendPort"
+
 Write-Host ''
-Write-Host '启动完成。平台：http://127.0.0.1:4173'
+Write-Host "启动完成。平台：$frontendUrl"
 Write-Host '被测网站：http://127.0.0.1:5000'
 Write-Host "运行日志：$logDir"
 if (-not $NoBrowser) { Start-Process $frontendUrl | Out-Null }
