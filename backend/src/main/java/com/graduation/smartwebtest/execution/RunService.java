@@ -11,6 +11,7 @@ import com.graduation.smartwebtest.project.ProjectResponse;
 import com.graduation.smartwebtest.project.ProjectService;
 import com.graduation.smartwebtest.security.TargetUrlPolicy;
 import com.microsoft.playwright.Browser;
+import com.microsoft.playwright.BrowserType;
 import com.microsoft.playwright.BrowserContext;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
@@ -22,6 +23,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -40,6 +43,25 @@ public class RunService {
     private final BrowserActionEngine actions;
     private final ReportAnalysisService reportAnalysis;
     private final Path screenshotRoot;
+    private final ConcurrentHashMap<Long, LiveRun> active = new ConcurrentHashMap<>();
+
+    public record CurrentStep(int number, String action) {}
+    public record Progress(RunResponse run, CurrentStep currentStep, boolean stopping, List<StepResult> steps) {}
+
+    private static final class LiveRun {
+        private volatile boolean stopping;
+        private volatile CurrentStep currentStep;
+        private boolean closing;
+
+        synchronized void requestStop() {
+            if (!closing) stopping = true;
+        }
+
+        synchronized boolean close() {
+            closing = true;
+            return stopping;
+        }
+    }
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(2, 2, 0,
         TimeUnit.SECONDS, new ArrayBlockingQueue<>(8), runnable -> {
             Thread thread = new Thread(runnable, "test-run-worker");
@@ -61,7 +83,7 @@ public class RunService {
         this.screenshotRoot = Paths.get(screenshotDir).toAbsolutePath().normalize();
     }
 
-    public RunResponse start(long caseId, Integer version, java.util.Map<String, String> supplied) {
+    public RunResponse start(long caseId, Integer version, java.util.Map<String, String> supplied, boolean visibleBrowser) {
         CaseResponse testCase = cases.get(caseId);
         if (!"READY".equals(testCase.status())) throw new ApiException(HttpStatus.CONFLICT,
             "CASE_NOT_READY", "仅审核通过的用例可以执行");
@@ -76,15 +98,18 @@ public class RunService {
         if (workers.getActiveCount() >= 2 && workers.getQueue().remainingCapacity() == 0) {
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "RUN_BUSY", "执行队列已满");
         }
-        long id = repository.queue(testCase);
+        long id = repository.queue(testCase, visibleBrowser);
+        LiveRun live = new LiveRun();
+        active.put(id, live);
         AuthContext.Principal principal = AuthContext.current();
         try {
             workers.execute(() -> {
                 AuthContext.set(principal);
-                try { execute(id, project, testCase, inputs); }
-                finally { AuthContext.clear(); }
+                try { execute(id, project, testCase, inputs, visibleBrowser, live); }
+                finally { active.remove(id); AuthContext.clear(); }
             });
         } catch (RejectedExecutionException exception) {
+            active.remove(id);
             repository.finish(id, 0, 0, "执行队列已满", "任务未启动：执行队列已满");
         }
         return get(id);
@@ -115,6 +140,20 @@ public class RunService {
             "RUN_NOT_FOUND", "执行任务不存在"));
         projects.get(Long.parseLong(result.projectId()));
         return result;
+    }
+
+    public Progress progress(long id) {
+        RunResponse run = get(id);
+        LiveRun live = run.finishedAt() == null ? active.get(id) : null;
+        return new Progress(run, live == null ? null : live.currentStep,
+            live != null && live.stopping, repository.steps(id));
+    }
+
+    public Progress requestStop(long id) {
+        RunResponse run = get(id);
+        LiveRun live = run.finishedAt() == null ? active.get(id) : null;
+        if (live != null) live.requestStop();
+        return progress(id);
     }
 
     public PageResponse<RunResponse> list(long projectId, int page, int size) {
@@ -149,14 +188,20 @@ public class RunService {
         }
     }
 
-    private void execute(long id, ProjectResponse project, CaseResponse testCase, java.util.Map<String, String> inputs) {
+    private void execute(long id, ProjectResponse project, CaseResponse testCase, java.util.Map<String, String> inputs,
+                         boolean visibleBrowser, LiveRun live) {
+        if (live.stopping) {
+            live.close();
+            repository.finish(id, 0, 0, null, "任务在浏览器启动前停止", true);
+            return;
+        }
         repository.start(id);
         int passed = 0;
         int failed = 0;
         String failure = null;
         Page page = null;
         try (Playwright playwright = Playwright.create()) {
-            Browser browser = playwright.chromium().launch();
+            Browser browser = playwright.chromium().launch(new BrowserType.LaunchOptions().setHeadless(!visibleBrowser));
             try {
                 BrowserContext context = browser.newContext(new Browser.NewContextOptions()
                     .setServiceWorkers(ServiceWorkerPolicy.BLOCK).setAcceptDownloads(false));
@@ -169,13 +214,19 @@ public class RunService {
                             route.abort();
                         }
                     });
+                    if (live.stopping) return;
                     page = context.newPage();
                     page.setDefaultTimeout(5000);
+                    if (visibleBrowser) page.bringToFront();
                     page.navigate(urlPolicy.validatePagePath(project.baseUrl(), testCase.pagePath()),
                         new Page.NavigateOptions().setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
                             .setTimeout(15_000));
                     for (int index = 0; index < testCase.steps().size(); index++) {
+                        if (live.stopping) break;
                         TestStep step = testCase.steps().get(index);
+                        live.currentStep = new CurrentStep(index + 1, step.action());
+                        if (visibleBrowser) page.waitForTimeout(650);
+                        if (live.stopping) break;
                         long started = System.nanoTime();
                         try {
                             actions.execute(page, step, testCase.elementMap(), project.baseUrl(), inputs);
@@ -183,6 +234,7 @@ public class RunService {
                             repository.addStep(id, index + 1, step.action(), step.targetElementId(),
                                 "PASSED", elapsed(started), "浏览器操作与断言通过", null,
                                 inputs.isEmpty() ? safePageUrl(page) : null, expectedSummary(step), "已满足预期", null);
+                            live.currentStep = null;
                         } catch (RuntimeException | AssertionError exception) {
                             failed++;
                             failure = "第 " + (index + 1) + " 步 " + step.action() + " 失败：" +
@@ -204,12 +256,15 @@ public class RunService {
                 } finally { context.close(); }
             } finally { browser.close(); }
         } catch (RuntimeException exception) {
-            failure = "浏览器启动或页面加载失败：" + safeReason(exception);
+            failure = visibleBrowser && page == null ? "无法打开可见 Chromium，请在启动 WebTest 的桌面会话查看浏览器" :
+                "浏览器启动或页面加载失败：" + safeReason(exception);
         } finally {
-            String summary = failure == null ? "全部 " + passed + " 个步骤通过" :
+            boolean cancelled = live.close();
+            String summary = cancelled ? "用户停止了任务，已完成 " + (passed + failed) + " 个步骤" :
+                failure == null ? "全部 " + passed + " 个步骤通过" :
                 passed + " 个步骤通过，" + failed + " 个步骤失败；" + failure;
-            repository.finish(id, passed, failed, failure, summary);
-            reportAnalysis.queueAfterRun(id, AuthContext.current());
+            repository.finish(id, passed, failed, failure, summary, cancelled);
+            if (!cancelled) reportAnalysis.queueAfterRun(id, AuthContext.current());
         }
     }
 

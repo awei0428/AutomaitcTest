@@ -27,19 +27,25 @@ public class RunController {
     }
 
     public record ExportRequest(String editedTitle, String editedAnalysis) {}
-    public record StartRequest(Integer version, Map<String, String> inputs) {}
+    public record StartRequest(Integer version, Map<String, String> inputs, boolean visibleBrowser) {}
 
     @PostMapping("/cases/{caseId}/runs")
     public ResponseEntity<RunResponse> start(@PathVariable long caseId,
         @RequestBody(required = false) StartRequest request) {
         RunResponse created = service.start(caseId, request == null ? null : request.version(),
-            request == null ? null : request.inputs());
+            request == null ? null : request.inputs(), request != null && request.visibleBrowser());
         return ResponseEntity.accepted().location(URI.create("/api/v1/runs/" + created.id()))
             .body(created);
     }
 
     @GetMapping("/runs/{runId}")
     public RunResponse get(@PathVariable long runId) { return service.get(runId); }
+
+    @GetMapping("/runs/{runId}/progress")
+    public RunService.Progress progress(@PathVariable long runId) { return service.progress(runId); }
+
+    @PostMapping("/runs/{runId}/stop")
+    public RunService.Progress stop(@PathVariable long runId) { return service.requestStop(runId); }
 
     @GetMapping("/projects/{projectId}/runs")
     public PageResponse<RunResponse> list(@PathVariable long projectId,

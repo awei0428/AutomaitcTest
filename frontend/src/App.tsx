@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, ConfigProvider, Empty, Form, Input, Modal, Pagination, Popconfirm, Select, Space, Switch, Table, Tag, Tour, message, theme as antdTheme } from 'antd';
+import { Alert, Button, ConfigProvider, Empty, Form, Input, Modal, Pagination, Popconfirm, Radio, Select, Space, Switch, Table, Tag, Tour, message, theme as antdTheme } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { api, post, put, type AllowedTarget, type ApiError, type AuthStatus, type CaseSummary, type DomElement, type Page, type Project, type Report, type Run, type Settings, type Snapshot, type SnapshotSummary, type TestCase, type UserInfo } from './api';
 import { actionLabels, freshStep, fromStep, StepEditor, toStep, type StepDraft } from './StepEditor';
 import CaseAssistant from './CaseAssistant';
+import RunMonitor from './RunMonitor';
 
 type View = 'projects' | 'page' | 'cases' | 'runs' | 'members' | 'settings';
 const pages = ['/login', '/checkboxes', '/dropdown', '/add_remove_elements/', '/dynamic_controls', '/tables'];
-const stateText: Record<string, string> = { ACTIVE: '使用中', ARCHIVED: '已归档', DRAFT: '待审核', READY: '可执行', QUEUED: '排队中', RUNNING: '执行中', PASSED: '通过', FAILED: '失败' };
+const stateText: Record<string, string> = { ACTIVE: '使用中', ARCHIVED: '已归档', DRAFT: '待审核', READY: '可执行', QUEUED: '排队中', RUNNING: '执行中', PASSED: '通过', FAILED: '失败', CANCELLED: '已停止' };
 const stateColor: Record<string, string> = { ACTIVE: 'blue', ARCHIVED: 'default', DRAFT: 'gold', READY: 'cyan', QUEUED: 'default', RUNNING: 'processing', PASSED: 'success', FAILED: 'error' };
 function when(value?: string | null) { return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—'; }
 function errorText(error: unknown) { return (error as ApiError)?.message || '请求未完成，请检查后端服务'; }
@@ -39,6 +40,8 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
   const [selectedCase, setSelectedCase] = useState<TestCase | null>(null);
   const [runSetup, setRunSetup] = useState<{ item: TestCase; approve: boolean; fields: { name: string; label: string }[] } | null>(null);
   const [runInputs, setRunInputs] = useState<Record<string, string>>({});
+  const [visibleBrowser, setVisibleBrowser] = useState(false);
+  const [monitoredRun, setMonitoredRun] = useState<Run | null>(null);
   const [selectedReport, setSelectedReport] = useState<Report | null>(null);
   const [editedAnalysis, setEditedAnalysis] = useState('');
   const [editedReportTitle, setEditedReportTitle] = useState('Web 自动化测试报告');
@@ -191,7 +194,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
     const saved = await post<TestCase>(`/cases/${item.id}/approve`, { version: item.version });
     setSelectedCase(saved); await refreshCases(); messageApi.success('用例已审核，可执行');
   });
-  const submitRun = async (item: TestCase, approveDraft: boolean, inputs: Record<string, string>) => {
+  const submitRun = async (item: TestCase, approveDraft: boolean, inputs: Record<string, string>, visible: boolean) => {
     let version = item.version;
     if (approveDraft) {
       const approved = await post<TestCase>(`/cases/${item.id}/approve`, { version: item.version });
@@ -200,8 +203,9 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
       setRunSetup(current => current?.item.id === item.id ? { ...current, item: approved, approve: false } : current);
       void refreshCases().catch(() => undefined);
     }
-    const run = await post<Run>(`/cases/${item.id}/runs`, { version, inputs });
+    const run = await post<Run>(`/cases/${item.id}/runs`, { version, inputs, visibleBrowser: visible });
     setRunInputs({}); setRunSetup(null);
+    setMonitoredRun(run);
     setSelectedReport(null); setEditorOpen(false); setView('runs'); messageApi.success(`任务 #${run.id} 已提交`);
     await loadRuns(projectId, 1);
   };
@@ -217,7 +221,6 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
         }
       }
     }
-    if (!references.size) return submitRun(detail, approveDraft, {});
     setRunInputs({});
     setRunSetup({ item: detail, approve: approveDraft,
       fields: Array.from(references, ([name, label]) => ({ name, label })) });
@@ -363,7 +366,9 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
     { title: '状态', dataIndex: 'status', width: 105, render: value => <Status value={value} /> },
     { title: '通过 / 失败', render: (_, item) => `${item.passedCount} / ${item.failedCount}` },
     { title: '创建时间', dataIndex: 'createdAt', width: 180, render: when },
-    { title: '操作', width: 100, render: (_, item) => <Button size="small" disabled={!item.finishedAt} onClick={() => showReport(item)}>查看报告</Button> },
+    { title: '操作', width: 100, render: (_, item) => item.finishedAt
+      ? <Button size="small" onClick={() => showReport(item)}>查看报告</Button>
+      : <Button size="small" onClick={() => setMonitoredRun(item)}>查看进度</Button> },
   ];
   const editorSnapshot = selectedCase?.elementMap ?? snapshot;
   const hasUnsavedCaseChanges = !!selectedCase && (
@@ -419,6 +424,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
       {view === 'cases' && <><div className="page-heading"><div><h1>测试用例</h1><p>当前页面快照 <span className="mono">{assistantSnapshot?.pagePath || '未选择'}</span></p></div><Space wrap><Button disabled={!projectId} onClick={() => act('cases', refreshCases)}>刷新</Button><Button onClick={() => setGenerateOpen(true)}>测试助手</Button><Button type="primary" disabled={!assistantSnapshot} onClick={() => openEditor()}>编写用例</Button></Space></div>
         <Table className="data-table" rowKey="id" columns={caseColumns} dataSource={cases} loading={busy === 'cases'} pagination={{ current: casePage, pageSize: 15, total: caseTotal, showSizeChanger: false, onChange: page => void loadCases(projectId, page) }} scroll={{ x: 850 }} locale={{ emptyText: '暂无用例。先扫描页面，再编写测试步骤。' }} /></>}
       {view === 'runs' && <><div className="page-heading"><div><h1>执行记录</h1><p>结果来自独立 Chromium 任务；失败时保留步骤与截图。</p></div><Button onClick={() => projectId && loadProjectData(projectId)}>刷新记录</Button></div>
+        {monitoredRun?.projectId === projectId && <RunMonitor key={monitoredRun.id} runId={monitoredRun.id} onReport={showReport} onClose={() => setMonitoredRun(null)} />}
         <Table className="data-table" rowKey="id" columns={runColumns} dataSource={runs} pagination={{ current: runPage, pageSize: 15, total: runTotal, showSizeChanger: false, onChange: page => void loadRuns(projectId, page) }} scroll={{ x: 700 }} locale={{ emptyText: '尚无执行记录。审核用例后启动测试。' }} />
         {selectedReport && <section className="report-panel"><div className="section-heading"><div><h2>任务 #{selectedReport.run.id} 报告</h2><p>{selectedReport.summary}</p></div><Status value={selectedReport.run.status} /></div>
           <div className="report-overview"><div><strong>{selectedReport.run.passedCount}</strong><span>通过步骤</span></div><div><strong>{selectedReport.run.failedCount}</strong><span>失败步骤</span></div><div className="result-meter"><span style={{ width: `${100 * selectedReport.run.passedCount / Math.max(1, selectedReport.run.passedCount + selectedReport.run.failedCount)}%` }} /></div></div>
@@ -484,15 +490,20 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
       onSettings={() => { setGenerateOpen(false); setView('settings'); }}
       onSaved={refreshCases}
       onReview={item => { setGenerateOpen(false); void openEditor(item); }} />
-    <Modal title="填写本次运行数据" open={!!runSetup} zIndex={1200}
+    <Modal title="运行设置" open={!!runSetup} zIndex={1200}
       onCancel={() => { if (busy !== 'run') { setRunSetup(null); setRunInputs({}); } }}
       onOk={() => runSetup && act('run', () => submitRun(runSetup.item, runSetup.approve,
-        Object.fromEntries(Object.entries(runInputs).filter(([, value]) => value.length > 0))))}
+        Object.fromEntries(Object.entries(runInputs).filter(([, value]) => value.length > 0)), visibleBrowser))}
       okText={runSetup?.approve ? '审核并启动' : '启动测试'} cancelText="取消"
       confirmLoading={busy === 'run'} cancelButtonProps={{ disabled: busy === 'run' }} okButtonProps={{ disabled: runSetup?.fields.some(field =>
         field.name.startsWith('RUN_INPUT_') && !runInputs[field.name]?.trim()) }}>
-      <p className="assistant-context">同一项数据在本次运行中可被多个步骤复用。输入值不会随用例保存。</p>
       <Form layout="vertical">
+        <Form.Item label="浏览器模式">
+          <Radio.Group value={visibleBrowser} onChange={event => setVisibleBrowser(event.target.value)}
+            options={[{ label: '后台运行', value: false }, { label: '可见运行', value: true }]} />
+          <p className="assistant-context">{visibleBrowser ? 'Chromium 将在运行 WebTest 后端的电脑上弹出。' : '浏览器在后台执行，工作台仍会显示进度。'}</p>
+        </Form.Item>
+        {!!runSetup?.fields.length && <p className="assistant-context">填写本次运行数据。输入值不会随用例保存。</p>}
         {runSetup?.fields.map(field => <Form.Item key={field.name} label={field.label}
           required={field.name.startsWith('RUN_INPUT_')}>
           <Input.Password aria-label={field.label} autoComplete="off" maxLength={500}

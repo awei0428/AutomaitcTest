@@ -26,23 +26,26 @@ public class RunRepository {
         rs.getInt("passed_count"), rs.getInt("failed_count"), rs.getString("failure_reason"),
         time(rs.getObject("created_at", LocalDateTime.class)),
         time(rs.getObject("started_at", LocalDateTime.class)),
-        time(rs.getObject("finished_at", LocalDateTime.class)));
+        time(rs.getObject("finished_at", LocalDateTime.class)),
+        rs.getBoolean("visible_browser"), rs.getInt("total_steps"));
 
     public RunRepository(JdbcTemplate jdbc, ObjectMapper json) { this.jdbc = jdbc; this.json = json; }
 
-    public long queue(CaseResponse testCase) {
+    public long queue(CaseResponse testCase, boolean visibleBrowser) {
         String caseJson;
         try { caseJson = json.writeValueAsString(testCase); }
         catch (JsonProcessingException exception) { throw new IllegalStateException("用例快照保存失败", exception); }
         GeneratedKeyHolder key = new GeneratedKeyHolder();
         jdbc.update(connection -> {
             PreparedStatement statement = connection.prepareStatement(
-                "INSERT INTO test_run(project_id, case_id, case_version, case_snapshot, status, created_at) " +
-                "VALUES (?, ?, ?, ?, 'QUEUED', UTC_TIMESTAMP(3))", Statement.RETURN_GENERATED_KEYS);
+                "INSERT INTO test_run(project_id, case_id, case_version, case_snapshot, status, created_at, visible_browser, total_steps) " +
+                "VALUES (?, ?, ?, ?, 'QUEUED', UTC_TIMESTAMP(3), ?, ?)", Statement.RETURN_GENERATED_KEYS);
             statement.setLong(1, Long.parseLong(testCase.projectId()));
             statement.setLong(2, Long.parseLong(testCase.id()));
             statement.setInt(3, testCase.version());
             statement.setString(4, caseJson);
+            statement.setBoolean(5, visibleBrowser);
+            statement.setInt(6, testCase.steps().size());
             return statement;
         }, key);
         return key.getKey().longValue();
@@ -108,9 +111,15 @@ public class RunRepository {
 
     @Transactional
     public void finish(long id, int passed, int failed, String reason, String summary) {
+        finish(id, passed, failed, reason, summary, false);
+    }
+
+    @Transactional
+    public void finish(long id, int passed, int failed, String reason, String summary, boolean cancelled) {
         jdbc.update("UPDATE test_run SET status = ?, passed_count = ?, failed_count = ?, " +
             "failure_reason = ?, finished_at = UTC_TIMESTAMP(3) WHERE id = ?",
-            reason == null && failed == 0 ? "PASSED" : "FAILED", passed, failed, reason, id);
+            cancelled ? "CANCELLED" : reason == null && failed == 0 ? "PASSED" : "FAILED",
+            passed, failed, reason, id);
         jdbc.update("INSERT INTO test_report(run_id, summary, generated_at) " +
             "VALUES (?, ?, UTC_TIMESTAMP(3))", id, summary);
     }

@@ -33,6 +33,10 @@ export default function CaseAssistant(props: Props) {
   const hasVerification = snapshot?.elements.some(element =>
     /验证码|captcha|verif(?:y|ication).?code/i.test([element.label, element.placeholder, element.name, element.ariaLabel].join(' ')));
   const hasUserTurn = turns.some(turn => turn.role === 'user');
+  const designState = pending === 'chat' ? '正在读取页面上下文并等待模型建议'
+    : pending === 'generate' ? '正在等待用例生成和校验'
+      : drafts.length ? '用例已保存，等待审核'
+        : turns.length ? '等待补充条件或确认生成' : '等待测试目标';
   const pageChoices = props.pages.filter(item => item.pagePath !== snapshot?.pagePath);
 
   useEffect(() => {
@@ -94,6 +98,7 @@ export default function CaseAssistant(props: Props) {
     <div className="assistant-thread">
       <div className="assistant-context">{snapshot ? <>页面 <code>{snapshot.pagePath}</code> · {snapshot.elements.length} 个元素</> :
         <>未选择页面快照 <Button type="link" onClick={props.onScan}>前往扫描</Button></>}</div>
+      {available && <div className="assistant-design-state" role="status">{designState}</div>}
       {!props.configured && <Alert type="info" message="请先保存模型配置"
         action={<Button type="link" onClick={props.onSettings}>打开设置</Button>} />}
       {snapshot && <label className="assistant-field">后续页面
@@ -122,7 +127,6 @@ export default function CaseAssistant(props: Props) {
             <Button size="small" onClick={() => props.onReview(item)}>查看步骤</Button>
           </div>)}
         </div>}
-        {pending && <div className="assistant-context" role="status">{pending === 'chat' ? '正在分析页面…' : '正在生成并校验测试步骤…'}</div>}
         <div ref={end} />
       </div>
     </div>
