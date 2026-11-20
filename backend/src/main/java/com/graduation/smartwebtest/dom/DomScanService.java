@@ -13,10 +13,13 @@ import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.PlaywrightException;
+import com.microsoft.playwright.Response;
 import com.microsoft.playwright.options.AriaRole;
 import com.microsoft.playwright.options.ServiceWorkerPolicy;
 import com.microsoft.playwright.options.WaitUntilState;
 import java.time.Instant;
+import java.net.URI;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Semaphore;
@@ -102,8 +105,7 @@ public class DomScanService {
                         } catch (RuntimeException error) { route.abort(); }
                     });
                     Page page = context.newPage();
-                    page.navigate(url, new Page.NavigateOptions()
-                        .setWaitUntil(WaitUntilState.DOMCONTENTLOADED).setTimeout(15_000));
+                    navigate(page, url, project.baseUrl());
                     byte[] image = page.screenshot(new Page.ScreenshotOptions().setFullPage(false));
                     if (image.length > 1_500_000) throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
                         "AI_SCREENSHOT_TOO_LARGE", "页面截图过大，请关闭视觉分析");
@@ -124,21 +126,30 @@ public class DomScanService {
                     .setAcceptDownloads(false));
                 try {
                     AtomicInteger blockedRequests = new AtomicInteger();
+                    var blockedScripts = new LinkedHashSet<String>();
                     context.route("**/*", route -> {
                         try {
                             targetUrlPolicy.validateRequestUrl(route.request().url(), project.baseUrl());
                             route.resume();
                         } catch (ApiException exception) {
                             blockedRequests.incrementAndGet();
+                            if ("script".equals(route.request().resourceType()) && blockedScripts.size() < 5) {
+                                String host = hostOf(route.request().url());
+                                if (host != null) blockedScripts.add(host);
+                            }
                             route.abort();
                         }
                     });
                     Page page = context.newPage();
-                    page.navigate(pageUrl, new Page.NavigateOptions()
-                        .setWaitUntil(WaitUntilState.DOMCONTENTLOADED)
-                        .setTimeout(15_000));
-                    targetUrlPolicy.validateRequestUrl(page.url(), project.baseUrl());
+                    navigate(page, pageUrl, project.baseUrl());
                     RawDomScan raw = json.convertValue(page.evaluate(DomExtractionScript.SCRIPT), RawDomScan.class);
+                    if (raw.elements().isEmpty() && blockedRequests.get() > 0) {
+                        String scripts = blockedScripts.isEmpty() ? "" :
+                            "。被拦截的脚本主机包括 " + String.join("、", blockedScripts);
+                        throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "DOM_EMPTY_WITH_BLOCKED_REQUESTS",
+                            "未提取到交互元素，扫描拦截了 " + blockedRequests.get() + " 个范围外请求" +
+                                scripts + "。未保存本次快照");
+                    }
                     List<DomElement> elements = raw.elements().stream()
                         .map(element -> verifyCandidates(page, element))
                         .toList();
@@ -153,6 +164,21 @@ public class DomScanService {
                 browser.close();
             }
         }
+    }
+
+    private void navigate(Page page, String url, String baseUrl) {
+        Response response = page.navigate(url, new Page.NavigateOptions()
+            .setWaitUntil(WaitUntilState.DOMCONTENTLOADED).setTimeout(15_000));
+        targetUrlPolicy.validateRequestUrl(page.url(), baseUrl);
+        if (response == null || !response.ok()) {
+            String status = response == null ? "没有收到主文档响应" : "主文档返回 HTTP " + response.status();
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "DOM_DOCUMENT_FAILED", status + "，无法读取页面");
+        }
+    }
+
+    private static String hostOf(String url) {
+        try { return URI.create(url).getHost(); }
+        catch (IllegalArgumentException malformed) { return null; }
     }
 
     private DomElement verifyCandidates(Page page, DomElement element) {

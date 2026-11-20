@@ -157,7 +157,9 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
   const scan = () => act('scan', async () => {
     const data = await post<Snapshot>(`/projects/${projectId}/dom-scans`, { pagePath });
     setSnapshot(data); setSnapshots(await api<SnapshotSummary[]>(`/projects/${projectId}/dom-snapshots`));
-    await loadProjects(projectPage); messageApi.success(`已读取 ${data.elements.length} 个页面元素`);
+    await loadProjects(projectPage);
+    if (data.elements.length) messageApi.success(`已读取 ${data.elements.length} 个页面元素`);
+    else messageApi.warning('页面已读取，但未发现交互元素');
   });
   const saveProject = () => act('project', async () => {
     const body = { name: newProjectName, description: newProjectDescription, baseUrl: newProjectUrl };
@@ -420,6 +422,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
           {snapshot.truncated && <Alert type="warning" showIcon message="元素列表已截断，请缩小页面范围" />}
           <Table className="data-table" rowKey="elementId" columns={elementColumns} dataSource={snapshot.elements} pagination={{ pageSize: 15 }} scroll={{ x: 760 }} size="middle" />
           <div className="table-foot">页面共有 {snapshot.totalElements} 个交互元素；拦截了 {snapshot.blockedRequests} 个非授权请求。</div>
+          {!snapshot.elements.length && <Alert type="warning" showIcon message="此快照没有交互元素。若页面应有表单或按钮，请重新扫描并查看提示。" />}
           <Button className="next-action" onClick={() => { setView('cases'); openEditor(); }}>基于此页面编写用例</Button>
         </> : <div className="quiet-empty"><Empty description="先选择页面路径并执行扫描，元素会显示在这里。" /></div>}</>}
       {view === 'cases' && <><div className="page-heading"><div><h1>测试用例</h1><p>当前页面快照 <span className="mono">{assistantSnapshot?.pagePath || '未选择'}</span></p></div><Space wrap><Button disabled={!projectId} onClick={() => act('cases', refreshCases)}>刷新</Button><Button onClick={() => setGenerateOpen(true)}>测试助手</Button><Button type="primary" disabled={!assistantSnapshot} onClick={() => openEditor()}>编写用例</Button></Space></div>
