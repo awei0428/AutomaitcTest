@@ -4,9 +4,9 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $runtimeDir = Join-Path $projectRoot 'data/runtime'
 $logDir = Join-Path $runtimeDir 'logs'
-$backendUrl = 'http://127.0.0.1:9000/api/v1/health'
 $targetUrl = 'http://127.0.0.1:5000'
-$frontendPortCandidates = @(4173, 5173, 3000, 5500, 8500)
+$backendPortCandidates = @(9000, 9300, 19000, 29000)
+$frontendPortCandidates = @(5173, 4173, 3000, 5500, 8500)
 
 function Require-Command([string]$name) {
     if (-not (Get-Command $name -ErrorAction SilentlyContinue)) {
@@ -23,9 +23,10 @@ function Http-Ready([string]$url, [string]$expected) {
     }
 }
 
-function Wait-Until([scriptblock]$condition, [int]$seconds, [string]$name) {
+function Wait-Until([scriptblock]$condition, [int]$seconds, [string]$name, $worker = $null) {
     $deadline = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $deadline) {
+        if ($worker -and $worker.HasExited) { throw "$name 启动进程已退出；请查看 $logDir 中的日志。" }
         if (& $condition) { return }
         Start-Sleep -Seconds 2
     }
@@ -62,12 +63,18 @@ function Get-SystemPort {
     }
 }
 
-function Assert-ProjectPort([int]$port, [string]$marker) {
+function Is-ProjectPort([int]$port, [string]$marker) {
     $ownerId = Port-Owner $port
-    if (-not $ownerId) { throw "$port 端口没有监听进程，服务状态可能已经变化。" }
+    if (-not $ownerId) { return $false }
     $owner = Get-CimInstance Win32_Process -Filter "ProcessId = $ownerId"
-    if (-not $owner -or $owner.CommandLine -notlike "*$marker*") {
-        throw "$port 端口由其他程序占用，无法复用。"
+    return $owner -and $owner.CommandLine -like "*$marker*"
+}
+
+function Read-Port([string]$path) {
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    $value = 0
+    if ([int]::TryParse((Get-Content -LiteralPath $path -Raw), [ref]$value) -and $value -ge 1 -and $value -le 65535) {
+        return $value
     }
 }
 
@@ -90,6 +97,7 @@ function Start-Worker([string]$name, [string]$scriptPath) {
         -RedirectStandardError (Join-Path $logDir "$name.err.log")
     Set-Content -LiteralPath (Join-Path $runtimeDir "$name.pid") -Value $process.Id -Encoding ascii
     Write-Host "已启动 $name（PID $($process.Id)）"
+    return $process
 }
 
 Require-Command 'powershell.exe'
@@ -144,27 +152,40 @@ if (-not (Get-ChildItem -LiteralPath $browserCache -Directory -Filter 'chromium-
     } finally { Pop-Location }
 }
 
-if (Http-Ready $backendUrl '"status":"UP"') {
-    Assert-ProjectPort 9000 'com.graduation.smartwebtest.SmartWebTestApplication'
-    Write-Host '后端已在运行：127.0.0.1:9000'
-} else {
-    if (Port-Owner 9000) { throw '9000 端口被其他进程占用。请关闭占用进程后重试。' }
-    Start-Worker 'backend' (Join-Path $PSScriptRoot 'run-backend.ps1')
-    Wait-Until { Http-Ready $backendUrl '"status":"UP"' } 120 '后端'
-    Write-Host '后端已就绪：127.0.0.1:9000'
+$backendPortPath = Join-Path $runtimeDir 'backend.port'
+$frontendPortPath = Join-Path $runtimeDir 'frontend.port'
+$backendPort = $null
+foreach ($candidate in (@((Read-Port $backendPortPath)) + $backendPortCandidates | Where-Object { $_ } | Select-Object -Unique)) {
+    if ((Is-ProjectPort $candidate 'com.graduation.smartwebtest.SmartWebTestApplication') -and
+        (Http-Ready "http://127.0.0.1:$candidate/api/v1/health" '"status":"UP"')) {
+        $backendPort = $candidate
+        break
+    }
 }
+if ($backendPort) {
+    Write-Host "后端已在运行：127.0.0.1:$backendPort"
+} else {
+    $backendPort = $backendPortCandidates | Where-Object { Port-Available $_ } | Select-Object -First 1
+    if (-not $backendPort) { $backendPort = Get-SystemPort }
+    $env:SERVER_PORT = [string]$backendPort
+    $backendUrl = "http://127.0.0.1:$backendPort/api/v1/health"
+    Write-Host "正在使用可用端口 $backendPort 启动后端..."
+    $worker = Start-Worker 'backend' (Join-Path $PSScriptRoot 'run-backend.ps1')
+    Wait-Until { Http-Ready $backendUrl '"status":"UP"' } 120 '后端' $worker
+    Write-Host "后端已就绪：127.0.0.1:$backendPort"
+}
+Set-Content -LiteralPath $backendPortPath -Value $backendPort -Encoding ascii
+$env:VITE_WEBTEST_BACKEND_PORT = [string]$backendPort
 
 $frontendPort = $null
-foreach ($candidate in $frontendPortCandidates) {
+foreach ($candidate in (@((Read-Port $frontendPortPath)) + $frontendPortCandidates | Where-Object { $_ } | Select-Object -Unique)) {
     $candidateUrl = "http://127.0.0.1:$candidate"
-    if (Http-Ready $candidateUrl '<div id="root"></div>') {
-        $ownerId = Port-Owner $candidate
-        $owner = if ($ownerId) { Get-CimInstance Win32_Process -Filter "ProcessId = $ownerId" } else { $null }
-        if ($owner -and $owner.CommandLine -like "*$(Join-Path $projectRoot 'frontend')*") {
-            $frontendPort = $candidate
-            Write-Host "前端已在运行：127.0.0.1:$frontendPort"
-            break
-        }
+    if ((Is-ProjectPort $candidate (Join-Path $projectRoot 'frontend')) -and
+        (Http-Ready $candidateUrl '<div id="root"></div>') -and
+        (Http-Ready "$candidateUrl/api/v1/health" '"status":"UP"')) {
+        $frontendPort = $candidate
+        Write-Host "前端已在运行：127.0.0.1:$frontendPort"
+        break
     }
 }
 
@@ -179,14 +200,16 @@ if (-not $frontendPort) {
     $env:FRONTEND_PORT = [string]$frontendPort
     $frontendUrl = "http://127.0.0.1:$frontendPort"
     Write-Host "正在使用可用端口 $frontendPort 启动前端..."
-    Start-Worker 'frontend' (Join-Path $PSScriptRoot 'run-frontend.ps1')
-    Wait-Until { Http-Ready $frontendUrl '<div id="root"></div>' } 60 '前端'
+    $worker = Start-Worker 'frontend' (Join-Path $PSScriptRoot 'run-frontend.ps1')
+    Wait-Until { (Http-Ready $frontendUrl '<div id="root"></div>') -and (Http-Ready "$frontendUrl/api/v1/health" '"status":"UP"') } 60 '前端' $worker
     Write-Host "前端已就绪：127.0.0.1:$frontendPort"
 }
 $frontendUrl = "http://127.0.0.1:$frontendPort"
+Set-Content -LiteralPath $frontendPortPath -Value $frontendPort -Encoding ascii
 
 Write-Host ''
 Write-Host "启动完成。平台：$frontendUrl"
+Write-Host "MCP：http://127.0.0.1:$backendPort/mcp"
 Write-Host '被测网站：http://127.0.0.1:5000'
 Write-Host "运行日志：$logDir"
 if (-not $NoBrowser) { Start-Process $frontendUrl | Out-Null }

@@ -8,6 +8,7 @@ import RunMonitor from './RunMonitor';
 
 type View = 'projects' | 'page' | 'cases' | 'runs' | 'members' | 'settings';
 const pages = ['/login', '/checkboxes', '/dropdown', '/add_remove_elements/', '/dynamic_controls', '/tables'];
+const mcpUrl = `http://127.0.0.1:${import.meta.env.VITE_WEBTEST_BACKEND_PORT || '9000'}/mcp`;
 const stateText: Record<string, string> = { ACTIVE: '使用中', ARCHIVED: '已归档', DRAFT: '待审核', READY: '可执行', QUEUED: '排队中', RUNNING: '执行中', PASSED: '通过', FAILED: '失败', CANCELLED: '已停止' };
 const stateColor: Record<string, string> = { ACTIVE: 'blue', ARCHIVED: 'default', DRAFT: 'gold', READY: 'cyan', QUEUED: 'default', RUNNING: 'processing', PASSED: 'success', FAILED: 'error' };
 function when(value?: string | null) { return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—'; }
@@ -310,7 +311,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
   const assistantSnapshot = project?.id === projectId && snapshot?.pagePath === pagePath ? snapshot : null;
   const mcpPrompt = [
     '请连接本机 WebTest MCP 并为已授权的页面设计功能测试。',
-    '使用 Streamable HTTP，地址 http://127.0.0.1:9000/mcp。Bearer 令牌由我在客户端的安全配置中填入。',
+    `使用 Streamable HTTP，地址 ${mcpUrl}。Bearer 令牌由我在客户端的安全配置中填入。`,
     '如果客户端还没有配置此 MCP，先指导我添加连接。请勿索取或输出令牌。',
     `项目编号：${projectId || '<填写项目编号>'}。页面：${assistantSnapshot?.pagePath || '<填写页面路径>'}。`,
     '先调用 list_dom_snapshots 确认页面，再用 get_dom_snapshot 读取元素。若没有快照，请让我先在 WebTest 扫描该页。',
@@ -452,7 +453,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
             <Form layout="vertical"><Form.Item label="报告标题"><Input disabled={!isAdmin} value={settings.reportTitle} onChange={event => setSettings({ ...settings, reportTitle: event.target.value })} maxLength={150} /></Form.Item></Form>
             {isAdmin && <Button loading={busy === 'settings'} onClick={saveCaseSettings}>保存用例与报告设置</Button>}</section>
           <section className="settings-panel"><h2>MCP Agent 通道</h2><p className="settings-help">使用当前工作空间的 MCP 令牌连接 Agent。Agent 可以读取页面快照和报告，并导入测试用例草稿。</p>
-            <ol className="setup-steps"><li>生成当前空间令牌。在 Agent 客户端配置 Streamable HTTP 地址 <code>http://127.0.0.1:9000/mcp</code> 和 <code>Authorization: Bearer &lt;令牌&gt;</code>。</li><li>扫描目标页面，然后复制下方指令到 Agent 对话，让它读取 DOM、设计用例并导入。</li><li>回到测试用例列表刷新，打开来源为 MCP 的草稿，查看步骤并审核运行。</li></ol>
+            <ol className="setup-steps"><li>生成当前空间令牌。在 Agent 客户端配置 Streamable HTTP 地址 <code>{mcpUrl}</code> 和 <code>Authorization: Bearer &lt;令牌&gt;</code>。</li><li>扫描目标页面，然后复制下方指令到 Agent 对话，让它读取 DOM、设计用例并导入。</li><li>回到测试用例列表刷新，打开来源为 MCP 的草稿，查看步骤并审核运行。</li></ol>
             <Space wrap><Button loading={busy === 'mcp'} onClick={rotateMcpToken}>生成或轮换令牌</Button><Popconfirm title="撤销当前工作空间令牌？" onConfirm={revokeMcpToken}><Button danger>撤销令牌</Button></Popconfirm></Space>
             {mcpToken && <div className="token-once"><strong>请立即复制，离开页面后无法再次查看</strong><Space.Compact className="setting-input-row"><Input.Password readOnly value={mcpToken} /><Button onClick={() => void navigator.clipboard.writeText(mcpToken).then(() => messageApi.success('已复制令牌'))}>复制</Button></Space.Compact></div>}
             <div className="mcp-prompt">
