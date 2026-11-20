@@ -27,6 +27,7 @@
 17. [V3 迭代说明](docs/17-V3迭代说明.md)
 18. [注册后登录流程](docs/18-注册后登录流程.md)
 19. [可见运行与实时进度](docs/19-可见运行与实时进度.md)
+20. [PrestaShop 答辩演示](docs/20-PrestaShop答辩演示.md)
 
 ## 固定技术栈
 
@@ -35,6 +36,8 @@
 当前已落地 `frontend/` 的 React + TypeScript + Vite + Ant Design 工作台，以及 `backend/` 的 Java 17 + Spring Boot 3 + Maven、Spring JDBC、Flyway、MySQL 8.0 项目管理、用例管理、浏览器扫描、异步执行、设置、MCP 只读工具和报告模块。OpenAI 兼容客户端支持可选页面截图；Apache POI 与 PDFBox 用于 Word/PDF 导出。缺少真实模型 API 配置与调用验证。
 
 ## 被测网站
+
+答辩业务场景使用独立部署的 [PrestaShop 9.2.1](https://github.com/PrestaShop/PrestaShop/releases/tag/9.2.1)。执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-prestashop.ps1`，然后打开 [本地商城](http://127.0.0.1:8088)。启动和演示流程见 [PrestaShop 答辩演示](docs/20-PrestaShop答辩演示.md)。
 
 The Internet 的上游源码单独检出在 `D:\Codex-items\the-internet-demo`，固定构建提交 `dd692f41b39503a8355693d6ce1c49a67955f19b`，**不属于本平台仓库**。Docker 镜像 `the-internet:dd692f4`，容器 `the-internet-demo`，仅绑定本机 `127.0.0.1:5000`。访问 [http://localhost:5000](http://localhost:5000)。重新开机后如容器未运行，执行 `docker start the-internet-demo`。完整构建及验证记录见[阶段二实施记录](docs/06-阶段二实施记录.md)。
 

@@ -14,7 +14,7 @@ spring:
 
 app:
   targets:
-    allowed-origins: ${TARGET_ALLOWED_ORIGINS:http://localhost:5000,http://127.0.0.1:5000}
+    allowed-origins: ${TARGET_ALLOWED_ORIGINS:http://localhost:5000,http://127.0.0.1:5000,http://127.0.0.1:8088}
   ai:
     base-url: ${AI_BASE_URL:}
     model: ${AI_MODEL:}

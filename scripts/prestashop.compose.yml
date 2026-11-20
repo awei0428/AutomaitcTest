@@ -1,0 +1,45 @@
+name: webtest-prestashop
+
+services:
+  database:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: prestashop
+      MYSQL_USER: prestashop
+      MYSQL_PASSWORD: ${SHOP_DB_PASSWORD:?Run start-prestashop.ps1}
+      MYSQL_ROOT_PASSWORD: ${SHOP_DB_ROOT_PASSWORD:?Run start-prestashop.ps1}
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    volumes:
+      - database:/var/lib/mysql
+
+  shop:
+    image: prestashop/prestashop:9.2.1
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      DB_SERVER: database
+      DB_NAME: prestashop
+      DB_USER: prestashop
+      DB_PASSWD: ${SHOP_DB_PASSWORD:?Run start-prestashop.ps1}
+      ADMIN_MAIL: demo-admin@example.test
+      ADMIN_PASSWD: ${SHOP_ADMIN_PASSWORD:?Run start-prestashop.ps1}
+      PS_INSTALL_AUTO: "1"
+      PS_DOMAIN: 127.0.0.1:8088
+      PS_FOLDER_ADMIN: shop-admin
+      PS_LANGUAGE: en
+      PS_COUNTRY: gb
+    ports:
+      - "127.0.0.1:8088:80"
+    volumes:
+      - shop:/var/www/html
+
+volumes:
+  database:
+  shop:
