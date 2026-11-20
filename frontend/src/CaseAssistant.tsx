@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Drawer, Input, Select, Space } from 'antd';
+import { Alert, Button, Drawer, Input, Select, Space, Spin } from 'antd';
 import { post, type CaseSummary, type Snapshot, type SnapshotSummary } from './api';
 
 type Turn = { role: 'user' | 'assistant'; content: string };
 type Reply = { reply: string; suggestions: string[] };
+type PendingRequest = { kind: 'chat' | 'generate'; content: string; startedAt: number };
 type Props = {
   open: boolean;
   projectId: string;
@@ -22,7 +23,8 @@ export default function CaseAssistant(props: Props) {
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<CaseSummary[]>([]);
   const [input, setInput] = useState('');
-  const [pending, setPending] = useState<'chat' | 'generate' | null>(null);
+  const [pending, setPending] = useState<PendingRequest | null>(null);
+  const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState('');
   const [additionalPages, setAdditionalPages] = useState<string[]>([]);
   const end = useRef<HTMLDivElement>(null);
@@ -33,15 +35,18 @@ export default function CaseAssistant(props: Props) {
   const hasVerification = snapshot?.elements.some(element =>
     /验证码|captcha|verif(?:y|ication).?code/i.test([element.label, element.placeholder, element.name, element.ariaLabel].join(' ')));
   const hasUserTurn = turns.some(turn => turn.role === 'user');
-  const designState = pending === 'chat' ? '正在读取页面上下文并等待模型建议'
-    : pending === 'generate' ? '正在等待用例生成和校验'
-      : drafts.length ? '用例已保存，等待审核'
-        : turns.length ? '等待补充条件或确认生成' : '等待测试目标';
+  const designState = drafts.length ? '用例已保存，等待审核'
+    : turns.length ? '等待补充条件或确认生成' : '等待测试目标';
   const pageChoices = props.pages.filter(item => item.pagePath !== snapshot?.pagePath);
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'nearest' });
-  }, [turns, drafts, pending, props.open]);
+  }, [turns, drafts, pending, error, props.open]);
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - pending.startedAt) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [pending]);
   useEffect(() => () => abort.current?.abort(), []);
 
   async function submit(kind: 'chat' | 'generate', text: string) {
@@ -50,7 +55,8 @@ export default function CaseAssistant(props: Props) {
     const controller = new AbortController();
     abort.current = controller;
     inFlight.current = true;
-    setPending(kind);
+    setElapsed(0);
+    setPending({ kind, content, startedAt: Date.now() });
     setError('');
     const history = turns.slice(-12);
     const user: Turn = { role: 'user', content };
@@ -85,20 +91,20 @@ export default function CaseAssistant(props: Props) {
       setTurns([]); setSuggestions([]); setDrafts([]); setInput(''); setError('');
     }}>新对话</Button>}
     footer={<div className="assistant-compose">
-      <Input.TextArea aria-label="测试需求或追问" value={input} onChange={event => setInput(event.target.value)}
+      <Input.TextArea aria-label="测试需求或追问" value={input} disabled={!!pending} onChange={event => setInput(event.target.value)}
         placeholder="描述测试目标、补充条件或选择一条建议" maxLength={2000} autoSize={{ minRows: 2, maxRows: 6 }} />
       <Space wrap>
-        <Button disabled={!available || !input.trim() || !!pending} loading={pending === 'chat'}
+        <Button disabled={!available || !input.trim() || !!pending} loading={pending?.kind === 'chat'}
           onClick={() => void submit('chat', input)}>发送</Button>
         <Button type="primary" disabled={!available || !(input.trim() || hasUserTurn) || !!pending}
-          loading={pending === 'generate'}
+          loading={pending?.kind === 'generate'}
           onClick={() => void submit('generate', input.trim() || '根据上面的对话和最新测试需求生成用例')}>生成用例并保存</Button>
       </Space>
     </div>}>
     <div className="assistant-thread">
       <div className="assistant-context">{snapshot ? <>页面 <code>{snapshot.pagePath}</code> · {snapshot.elements.length} 个元素</> :
         <>未选择页面快照 <Button type="link" onClick={props.onScan}>前往扫描</Button></>}</div>
-      {available && <div className="assistant-design-state" role="status">{designState}</div>}
+      {available && !pending && <div className="assistant-design-state" role="status">{designState}</div>}
       {!props.configured && <Alert type="info" message="请先保存模型配置"
         action={<Button type="link" onClick={props.onSettings}>打开设置</Button>} />}
       {snapshot && <label className="assistant-field">后续页面
@@ -108,13 +114,23 @@ export default function CaseAssistant(props: Props) {
       </label>}
       <div className="assistant-context">对话中说明要测的场景和预期结果。账号、密码等实际测试数据在启动任务时填写。</div>
       {hasVerification && <Alert type="warning" message="页面含验证码。完整成功路径需要可自动化的授权测试环境，或由测试人员完成验证码环节。" />}
-      {!turns.length && <Button disabled={!available || !!pending} loading={pending === 'chat'}
+      {!turns.length && !pending && <Button disabled={!available}
         onClick={() => void submit('chat', '根据当前页面推荐可验证的功能测试用例')}>根据页面推荐用例</Button>}
       <div aria-live="polite" className="assistant-turns">
         {turns.map((turn, index) => <article key={index}>
           <strong>{turn.role === 'user' ? '你' : '测试助手'}</strong>
           <p>{turn.content}</p>
         </article>)}
+        {pending && <>
+          <article><strong>你</strong><p>{pending.content}</p></article>
+          <div className="assistant-activity">
+            <Spin size="small" />
+            <span role="status">{pending.kind === 'chat' ? '正在分析页面并整理建议' : '正在生成并校验用例'}
+              {elapsed >= 15 && <small>仍在处理。初稿校验不通过时，系统会自动修正一次。</small>}
+            </span>
+            <time aria-label={`已等待 ${elapsed} 秒`}>{elapsed} 秒</time>
+          </div>
+        </>}
         {!!suggestions.length && <ul className="assistant-suggestions">
           {suggestions.map((item, index) => <li key={index}>
             <button type="button" disabled={!!pending} onClick={() => setInput(item)}>{item}</button>

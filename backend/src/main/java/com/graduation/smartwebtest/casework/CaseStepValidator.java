@@ -63,8 +63,8 @@ public class CaseStepValidator {
                 }
                 case "click" -> {
                     requireTarget(target);
-                    if (!(target.tagName().equals("button") || target.tagName().equals("a") ||
-                        "button".equals(target.role()))) fail("目标元素不支持点击动作");
+                    if (!isClickable(target)) fail("第 " + (i + 1) + " 步的目标 " + target.elementId() +
+                        " 不支持 click，请从支持 click 的元素中选择");
                     keys(params, Set.of());
                     expectOneOf(kind, "none", "textVisible", "urlContains", "elementVisible");
                 }
@@ -107,7 +107,9 @@ public class CaseStepValidator {
                 }
                 case "check", "uncheck" -> {
                     requireTarget(target);
-                    if (!"checkbox".equals(target.role())) fail("目标元素不是复选框");
+                    if (!"checkbox".equals(target.role()))
+                        fail("第 " + (i + 1) + " 步的目标 " + target.elementId() +
+                            " 不是复选框，请从支持 check 或 uncheck 的元素中选择");
                     keys(params, Set.of());
                     if (!kind.equals(action.equals("check") ? "checked" : "unchecked"))
                         fail("勾选动作缺少对应断言");
@@ -147,6 +149,11 @@ public class CaseStepValidator {
             if (!kind.equals("none")) hasAssertion = true;
         }
         if (!hasAssertion) fail("用例至少需要一个可验证的断言");
+    }
+
+    static boolean isClickable(DomElement element) {
+        return element.tagName().equals("button") || element.tagName().equals("a") ||
+            "button".equals(element.role());
     }
 
     private static void validateExpectedFields(String kind, JsonNode expected, Map<String, DomElement> elements) {

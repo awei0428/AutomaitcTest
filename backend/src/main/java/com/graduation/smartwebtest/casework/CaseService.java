@@ -10,6 +10,7 @@ import com.graduation.smartwebtest.security.TargetUrlPolicy;
 import com.graduation.smartwebtest.settings.SettingsService;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -76,26 +77,14 @@ public class CaseService {
         snapshot = flowSnapshot(projectId, project.baseUrl(), snapshot, request.additionalPages());
         String requirement = requirement(request.requirementText());
         byte[] screenshot = ai.visionEnabled() ? domScanService.captureForAi(projectId, snapshot.pagePath()) : null;
-        List<CaseGenerationParser.Draft> drafts = parser.parse(
-            aiClient.generate(requirement, snapshot, maxCases, screenshot, request.history()), maxCases);
         var approvedRefs = new java.util.HashSet<String>();
         var refPattern = java.util.regex.Pattern.compile("\\bTEST_SECRET_[A-Z0-9_]{1,48}\\b");
         refPattern.matcher(requirement).results().forEach(match -> approvedRefs.add(match.group()));
         if (request.history() != null) request.history().stream().filter(turn -> "user".equals(turn.role()))
             .flatMap(turn -> refPattern.matcher(turn.content()).results())
             .forEach(match -> approvedRefs.add(match.group()));
-        for (CaseGenerationParser.Draft draft : drafts) {
-            if (!draft.pagePath().equals(snapshot.pagePath())) {
-                throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_MODEL_OUTPUT", "模型页面路径与快照不一致");
-            }
-            validator.validate(draft.steps(), snapshot, project.baseUrl());
-            for (TestStep step : draft.steps()) {
-                String reference = step.params().path("secretRef").asText();
-                if (reference.startsWith("TEST_SECRET_") && !approvedRefs.contains(reference))
-                    throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "SECRET_REFERENCE_UNCONFIRMED",
-                        "模型生成了未经指定的密码引用。请在对话中明确提供 TEST_SECRET_ 变量名后重试");
-            }
-        }
+        List<CaseGenerationParser.Draft> drafts = generateDrafts(
+            request, snapshot, project.baseUrl(), requirement, maxCases, screenshot, approvedRefs);
         DomScanResponse caseSnapshot = snapshot;
         List<CaseSummary> saved = transactions.execute(status -> {
             List<CaseSummary> result = new ArrayList<>();
@@ -107,6 +96,40 @@ public class CaseService {
             return result;
         });
         return new GeneratedCasesResponse(saved, List.of());
+    }
+
+    private List<CaseGenerationParser.Draft> generateDrafts(CaseGenerateRequest request,
+            DomScanResponse snapshot, String baseUrl, String requirement, int maxCases,
+            byte[] screenshot, Set<String> approvedRefs) {
+        String correction = null;
+        for (int attempt = 0; ; attempt++) {
+            try {
+                var drafts = parser.parse(aiClient.generate(requirement, snapshot, maxCases,
+                    screenshot, request.history(), correction), maxCases);
+                validateDrafts(drafts, snapshot, baseUrl, approvedRefs);
+                return drafts;
+            } catch (ApiException error) {
+                if (attempt != 0 || !Set.of("INVALID_MODEL_OUTPUT", "INVALID_TEST_CASE",
+                    "SECRET_REFERENCE_UNCONFIRMED", "AI_RESPONSE_INVALID").contains(error.code())) throw error;
+                correction = error.getMessage();
+            }
+        }
+    }
+
+    private void validateDrafts(List<CaseGenerationParser.Draft> drafts, DomScanResponse snapshot,
+                                String baseUrl, Set<String> approvedRefs) {
+        for (CaseGenerationParser.Draft draft : drafts) {
+            if (!draft.pagePath().equals(snapshot.pagePath())) {
+                throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "INVALID_MODEL_OUTPUT", "模型页面路径与快照不一致");
+            }
+            validator.validate(draft.steps(), snapshot, baseUrl);
+            for (TestStep step : draft.steps()) {
+                String reference = step.params().path("secretRef").asText();
+                if (reference.startsWith("TEST_SECRET_") && !approvedRefs.contains(reference))
+                    throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "SECRET_REFERENCE_UNCONFIRMED",
+                        "模型生成了未经指定的密码引用。请在对话中明确提供 TEST_SECRET_ 变量名后重试");
+            }
+        }
     }
 
     public CaseConversation.Reply assist(long projectId, CaseConversation.Request request) {

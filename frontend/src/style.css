@@ -112,3 +112,15 @@ html[data-theme='light']{--app:#f6f7f9;--rail:#fff;--surface:#fff;--raised:#fff;
 .run-monitor-steps li { display: flex; justify-content: space-between; padding: 7px 0; border-top: 1px solid var(--line); }
 .run-monitor-steps li span:last-child { color: var(--soft); }
 .assistant-design-state { border-left: 2px solid var(--accent); padding-left: 10px; color: var(--ink); }
+.assistant-activity {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: start;
+  gap: 10px;
+  border-left: 2px solid var(--accent);
+  padding: 4px 0 4px 10px;
+  color: var(--ink);
+}
+.assistant-activity time, .assistant-activity small { color: var(--soft); }
+.assistant-activity time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.assistant-activity small { display: block; margin-top: 4px; }

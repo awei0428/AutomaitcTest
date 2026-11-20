@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "required": ["reply", "suggestions"],
+  "additionalProperties": false,
+  "properties": {
+    "reply": {"type": "string"},
+    "suggestions": {"type": "array", "items": {"type": "string"}}
+  }
+}

@@ -29,6 +29,8 @@
 19. [可见运行与实时进度](docs/19-可见运行与实时进度.md)
 20. [PrestaShop 答辩演示](docs/20-PrestaShop答辩演示.md)
 
+测试助手在等待模型时显示当前操作和已用时间。首轮建议格式异常或生成用例未通过结构及动作校验时，后台会尝试纠正一次，通过校验的用例才会进入审核列表。
+
 ## 固定技术栈
 
 前端 React、TypeScript、Vite、Ant Design；后端 Java 17、Spring Boot 3、Maven；MySQL 8.0；Playwright Java + Chromium；可配置 OpenAI 兼容大模型 API；Git。
