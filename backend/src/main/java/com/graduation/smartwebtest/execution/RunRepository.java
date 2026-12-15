@@ -27,28 +27,62 @@ public class RunRepository {
         time(rs.getObject("created_at", LocalDateTime.class)),
         time(rs.getObject("started_at", LocalDateTime.class)),
         time(rs.getObject("finished_at", LocalDateTime.class)),
-        rs.getBoolean("visible_browser"), rs.getInt("total_steps"));
+        rs.getBoolean("visible_browser"), rs.getInt("total_steps"),
+        rs.getString("run_group"), rs.getString("data_set_name"));
 
     public RunRepository(JdbcTemplate jdbc, ObjectMapper json) { this.jdbc = jdbc; this.json = json; }
 
-    public long queue(CaseResponse testCase, boolean visibleBrowser) {
+    public long queue(CaseResponse testCase, boolean visibleBrowser,
+                      java.util.Map<String, String> resolvedInputs, String runGroup, String dataSetName) {
         String caseJson;
         try { caseJson = json.writeValueAsString(testCase); }
         catch (JsonProcessingException exception) { throw new IllegalStateException("用例快照保存失败", exception); }
+        String inputsJson;
+        try { inputsJson = json.writeValueAsString(resolvedInputs); }
+        catch (JsonProcessingException exception) { throw new IllegalStateException("测试数据保存失败", exception); }
         GeneratedKeyHolder key = new GeneratedKeyHolder();
         jdbc.update(connection -> {
             PreparedStatement statement = connection.prepareStatement(
-                "INSERT INTO test_run(project_id, case_id, case_version, case_snapshot, status, created_at, visible_browser, total_steps) " +
-                "VALUES (?, ?, ?, ?, 'QUEUED', UTC_TIMESTAMP(3), ?, ?)", Statement.RETURN_GENERATED_KEYS);
+                "INSERT INTO test_run(project_id, case_id, case_version, case_snapshot, status, created_at, " +
+                "visible_browser, total_steps, resolved_inputs, run_group, data_set_name) " +
+                "VALUES (?, ?, ?, ?, 'QUEUED', UTC_TIMESTAMP(3), ?, ?, ?, ?, ?)", Statement.RETURN_GENERATED_KEYS);
             statement.setLong(1, Long.parseLong(testCase.projectId()));
             statement.setLong(2, Long.parseLong(testCase.id()));
             statement.setInt(3, testCase.version());
             statement.setString(4, caseJson);
             statement.setBoolean(5, visibleBrowser);
             statement.setInt(6, testCase.steps().size());
+            statement.setString(7, inputsJson);
+            statement.setString(8, runGroup);
+            statement.setString(9, dataSetName);
             return statement;
         }, key);
         return key.getKey().longValue();
+    }
+
+    public java.util.List<RunResponse> listByGroup(String runGroup) {
+        return jdbc.query("SELECT * FROM test_run WHERE run_group=? ORDER BY id", runMapper, runGroup);
+    }
+
+    public java.util.Optional<String> latestResolvedInput(long caseId, String ref) {
+        java.util.List<String> values = jdbc.queryForList(
+            "SELECT JSON_UNQUOTE(JSON_EXTRACT(resolved_inputs, ?)) FROM test_run " +
+                "WHERE case_id = ? AND resolved_inputs IS NOT NULL ORDER BY id DESC LIMIT 50",
+            String.class, "$.\"" + ref + "\"", caseId);
+        return values.stream().filter(value -> value != null && !value.isBlank()).findFirst();
+    }
+
+    public java.util.Map<String, String> resolvedInputs(long runId) {
+        String jsonText = jdbc.query("SELECT resolved_inputs FROM test_run WHERE id = ?", rs -> {
+            if (!rs.next()) return null;
+            return rs.getString(1);
+        }, runId);
+        if (jsonText == null || jsonText.isBlank()) return java.util.Map.of();
+        try {
+            return json.readValue(jsonText, new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, String>>() {});
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("测试数据读取失败", exception);
+        }
     }
 
     public Optional<RunResponse> find(long id) {
@@ -142,11 +176,15 @@ public class RunRepository {
             Long.parseLong(run.projectId()));
         String targetUrl = jdbc.queryForObject("SELECT base_url FROM test_project WHERE id=?", String.class,
             Long.parseLong(run.projectId()));
-        return jdbc.query("SELECT summary, generated_at, ai_analysis, analysis_status FROM test_report WHERE run_id = ?",
+        return jdbc.query("SELECT summary, generated_at, ai_analysis, analysis_status, " +
+                "mail_status, mail_recipient, mail_error, mail_sent_at FROM test_report " +
+                "JOIN test_run ON test_run.id = test_report.run_id WHERE run_id = ?",
             (rs, row) -> new ReportResponse(run, rs.getString("summary"),
                 time(rs.getObject("generated_at", LocalDateTime.class)), steps(id),
                 rs.getString("ai_analysis"), rs.getString("analysis_status"),
-                projectName, caseTitle, pagePath, targetUrl), id)
+                projectName, caseTitle, pagePath, targetUrl, resolvedInputs(id),
+                rs.getString("mail_status"), rs.getString("mail_recipient"),
+                rs.getString("mail_error"), time(rs.getObject("mail_sent_at", LocalDateTime.class))), id)
             .stream().findFirst();
     }
 

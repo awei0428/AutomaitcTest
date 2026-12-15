@@ -3,6 +3,7 @@ package com.graduation.smartwebtest.dom;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.graduation.smartwebtest.api.ApiException;
+import com.graduation.smartwebtest.audit.AuditService;
 import com.graduation.smartwebtest.project.ProjectRepository;
 import com.graduation.smartwebtest.project.ProjectResponse;
 import com.graduation.smartwebtest.project.ProjectService;
@@ -35,13 +36,15 @@ public class DomScanService {
     private final ProjectRepository repository;
     private final TargetUrlPolicy targetUrlPolicy;
     private final ObjectMapper json;
+    private final AuditService audit;
 
     public DomScanService(ProjectService projectService, ProjectRepository repository,
-                          TargetUrlPolicy targetUrlPolicy, ObjectMapper json) {
+                          TargetUrlPolicy targetUrlPolicy, ObjectMapper json, AuditService audit) {
         this.projectService = projectService;
         this.repository = repository;
         this.targetUrlPolicy = targetUrlPolicy;
         this.json = json;
+        this.audit = audit;
     }
 
     public DomScanResponse scan(long projectId, String pagePath) {
@@ -54,7 +57,10 @@ public class DomScanService {
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "SCAN_BUSY", "浏览器扫描任务已满");
         }
         try {
-            return scanInOwnBrowser(project, pagePath, pageUrl);
+            DomScanResponse response = scanInOwnBrowser(project, pagePath, pageUrl);
+            audit.record("PAGE_SCAN", "PROJECT", projectId,
+                "扫描页面 " + pagePath + "，识别 " + response.elements().size() + " 个元素");
+            return response;
         } catch (PlaywrightException exception) {
             throw new ApiException(HttpStatus.BAD_GATEWAY, "BROWSER_SCAN_FAILED", "浏览器扫描失败");
         } finally {

@@ -1,8 +1,8 @@
 # 基于大语言模型与 DOM 结构分析的 Web 应用智能自动化测试系统
 
-当前状态：**浏览器扫描、手工用例、执行、工作台和事实报告已在本机验证；本次迭代新增账号/工作空间、站点白名单、多页面快照、服务端分页、异步 AI 报告、失败证据与离线证据包。真实模型 API 尚未配置和验证；公网授权站点的安全边界仍需专项测试；尚未发布正式版本。**
+当前状态：**浏览器扫描、手工用例、执行、工作台和事实报告已在本机验证；V2/V3/V4 迭代已完成账号/工作空间、站点白名单、多页面快照、服务端分页、异步 AI 报告、失败证据与离线证据包、对话式用例助手、用例删除、失败现场保留、管理员操作日志和 SMTP 报告邮件。真实模型 API 已在本机配置并用于生成验证；真实外网 SMTP 尚未验证；公网授权站点的安全边界仍需专项测试；尚未发布正式版本。**
 
-本仓库用于毕业设计项目。平台与被测网站是两个独立应用；第一版计划以本地部署的 [The Internet](https://github.com/saucelabs/the-internet) 作为被测对象，上游源码不纳入本仓库，也不修改上游代码。
+本仓库用于毕业设计项目。平台与被测网站是两个独立应用；第一版计划以本地部署的 [PrestaShop](https://github.com/PrestaShop/PrestaShop) 作为被测对象，上游源码不纳入本仓库，也不修改上游代码。
 
 ## 设计文档
 
@@ -28,6 +28,20 @@
 18. [注册后登录流程](docs/18-注册后登录流程.md)
 19. [可见运行与实时进度](docs/19-可见运行与实时进度.md)
 20. [PrestaShop 答辩演示](docs/20-PrestaShop答辩演示.md)
+21. [V4 迭代说明](docs/21-V4迭代说明.md)
+22. [启动器状态检测与 MySQL 端口修复](docs/22-启动器状态检测与MySQL端口修复.md)
+23. [从零手敲重建指导书](docs/23-手敲重建指导书/README.md)
+24. [邮箱验证码找回密码](docs/24-邮箱验证码找回密码.md)
+25. [MCP 浏览器、测试规则 Skill 与跨页用例](docs/25-MCP浏览器与测试规则Skill.md)
+26. [测试数据自动生成与运行自动填入](docs/26-测试数据自动生成与运行填入.md)
+27. [动态测试数据与跨用例取数](docs/27-动态测试数据与跨用例取数.md)
+28. [规则化测试设计与覆盖矩阵](docs/28-规则化测试设计与覆盖矩阵.md)
+29. [数据驱动执行](docs/29-数据驱动执行.md)
+30. [测试场景（共享会话与阶段编排）](docs/30-测试场景共享会话与阶段编排.md)
+31. [API 接口测试层](docs/31-API接口测试层.md)
+32. [生产化运维与风险分层](docs/32-生产化运维与风险分层.md)
+33. [项目管理与 MCP 动态连接](docs/33-项目管理与MCP动态连接.md)
+34. [双视图与测试向导](docs/34-双视图与测试向导.md)
 
 测试助手在等待模型时显示当前操作和已用时间。首轮建议格式异常或生成用例未通过结构及动作校验时，后台会尝试纠正一次，通过校验的用例才会进入审核列表。
 
@@ -41,13 +55,11 @@
 
 答辩业务场景使用独立部署的 [PrestaShop 9.2.1](https://github.com/PrestaShop/PrestaShop/releases/tag/9.2.1)。执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-prestashop.ps1`，然后打开 [本地商城](http://127.0.0.1:8088)。启动和演示流程见 [PrestaShop 答辩演示](docs/20-PrestaShop答辩演示.md)。
 
-The Internet 的上游源码单独检出在 `D:\Codex-items\the-internet-demo`，固定构建提交 `dd692f41b39503a8355693d6ce1c49a67955f19b`，**不属于本平台仓库**。Docker 镜像 `the-internet:dd692f4`，容器 `the-internet-demo`，仅绑定本机 `127.0.0.1:5000`。访问 [http://localhost:5000](http://localhost:5000)。重新开机后如容器未运行，执行 `docker start the-internet-demo`。完整构建及验证记录见[阶段二实施记录](docs/06-阶段二实施记录.md)。
-
 ## 当前工程启动与验证
 
-本机 Windows 环境可直接双击项目根目录的 `start.cmd`。脚本会检查 Java 17、Maven、Node.js、npm、Docker，启动本地 MySQL 和 The Internet 容器，按需安装项目依赖与 Playwright Chromium，在后台启动前后端、等待健康检查，并打开平台页面。再次运行会复用已启动的本项目服务；日志和 PID 文件保存在 Git 忽略的 `data/runtime/`。命令行验证可用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-all.ps1 -NoBrowser`。详见[一键启动说明](docs/12-一键启动说明.md)。
+本机 Windows 环境可直接双击项目根目录的 `start.cmd`，进入交互式菜单（一键启动 / 状态诊断 / 修复 MySQL / 停止服务 / 查看日志）。启动项会检查 Java 17、Maven、Node.js、npm、Docker，按真实状态恢复 MySQL，按需安装项目依赖与 Playwright Chromium，在后台启动前后端、等待健康检查，并打开平台页面。再次运行会复用已启动的本项目服务；日志、PID、端口记录保存在 Git 忽略的 `data/runtime/`。命令行验证可用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-all.ps1 -NoBrowser`，只做状态检查用 `-Action Diagnose`。详见[一键启动说明](docs/12-一键启动说明.md)。
 
-先安装并启动 Docker Desktop，确保 The Internet 容器可用。项目 MySQL 使用独立容器，绑定本机 3307，不更改已有的 3306 服务。首次使用阶段四扫描功能前，进入 `backend/` 安装 Playwright 的 Chromium：
+先安装并启动 Docker Desktop，确保 PrestaShop 服务可用。项目 MySQL 使用独立容器，宿主机端口不再固定为 3307：脚本会检测 Windows 保留端口与占用情况，自动选择可绑定的本机端口并记录在 `data/runtime/mysql.port`，后端据此生成 `DB_URL`；不更改已有的 3306 服务。首次使用阶段四扫描功能前，进入 `backend/` 安装 Playwright 的 Chromium：
 
 ```powershell
 cd backend
@@ -73,7 +85,7 @@ npm run dev
 
 一键启动会为前后端选择可用端口，并显示实际的工作台和 MCP 地址。开发服务器把 `/api` 转发到实际后端。单独运行 `npm run dev` 时，Vite 使用系统分配的前端端口，默认转发到 9000，也可用 `VITE_WEBTEST_BACKEND_PORT` 指定后端端口。选择项目、扫描页面、编写手工用例、保存、审核并执行，然后在“执行记录”查看真实报告。失败截图保存在本机 `backend/data/screenshots/`，已被 Git 忽略。接口见 [API 设计](docs/04-API接口设计.md)。
 
-前端提供深色与浅色两套界面，顶部主题按钮可切换，浏览器会记住选择。管理员可管理目标站点白名单、成员和工作空间；MCP 使用当前用户与工作空间的独立令牌。设置页可配置模型基址、模型名与 API Key；Key 使用本机密钥加密，不在查询接口中回显。配置模型后，“测试用例”可用结构化 DOM 和可选页面截图生成待审核草稿；“执行记录”提供事实报告、异步 AI 分析、临时编辑和 MD/Word/PDF/离线证据包导出。详见[修改意见版本迭代实施记录](docs/15-修改意见版本迭代实施记录.md)。
+前端提供深色与浅色两套界面，顶部主题按钮可切换，浏览器会记住选择。管理员可管理目标站点白名单、成员、工作空间和操作日志；MCP 使用当前用户与工作空间的独立令牌。设置页可配置模型基址、模型名与 API Key、SMTP 邮件服务和个人报告邮箱；Key 与 SMTP 密码使用本机密钥加密，不在查询接口中回显。配置模型后，“测试用例”可用结构化 DOM 和可选页面截图生成待审核草稿，并支持单条或批量删除；“执行记录”提供事实报告、异步 AI 分析、临时编辑和 MD/Word/PDF/离线证据包导出，失败时可在可见运行中保留浏览器现场。测试完成后可按个人设置发送 HTML 报告邮件，普通成员可一键抄送管理员。详见[V4 迭代说明](docs/21-V4迭代说明.md)。
 
 阶段五的手工用例、编辑和审核 API 已可用。若要调用真实大模型，可在设置页填入白名单内的兼容接口基址、模型名和 API Key；其他供应商主机须先在**仅供本机使用且 Git 忽略的** `.env.local` 中加入 `AI_ALLOWED_HOSTS` 并重启后端。也可继续通过本机环境变量提供 `AI_BASE_URL`、`AI_MODEL`、`AI_API_KEY`。不要在聊天、截图或仓库中分享 Key。未配置时生成 API 返回 `503 AI_NOT_CONFIGURED`，不会创建伪用例。
 
@@ -81,7 +93,7 @@ npm run dev
 
 ## 当前环境摘要（2026-11-16）
 
-工作区起初为空；Java 17.0.17、Maven 3.9.6、Node.js 24.7.0、npm 11.6.1、Git 2.54.0 可用。经用户授权安装 Docker Desktop 后，本地运行 MySQL 8.0.46 与 The Internet。详见[阶段二实施记录](docs/06-阶段二实施记录.md)。
+工作区起初为空；Java 17.0.17、Maven 3.9.6、Node.js 24.7.0、npm 11.6.1、Git 2.54.0 可用。经用户授权安装 Docker Desktop 后，本地运行 MySQL 8.0.46 与 PrestaShop。详见[阶段二实施记录](docs/06-阶段二实施记录.md)。
 
 ## 源码与密钥
 

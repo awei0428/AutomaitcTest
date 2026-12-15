@@ -19,7 +19,7 @@ public class CaseGenerationParser {
         "assertUrlContains", "waitForVisible");
     private final ObjectMapper strictJson;
 
-    public record Draft(String title, String pagePath, List<TestStep> steps) {}
+    public record Draft(String title, String pagePath, List<TestStep> steps, List<CaseTestData> testData) {}
 
     public CaseGenerationParser(ObjectMapper json) {
         this.strictJson = json.copy().enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
@@ -36,7 +36,12 @@ public class CaseGenerationParser {
                 cases.size() > 3 || cases.size() > maxCases) invalid("模型用例数量不合法");
             List<Draft> result = new ArrayList<>();
             for (JsonNode item : cases) {
-                exactFields(item, Set.of("title", "pagePath", "steps"));
+                Set<String> itemFields = new HashSet<>();
+                if (!item.isObject()) invalid("模型用例结构不合法");
+                item.fieldNames().forEachRemaining(itemFields::add);
+                if (!itemFields.containsAll(Set.of("title", "pagePath", "steps")) ||
+                    !Set.of("title", "pagePath", "steps", "testData").containsAll(itemFields))
+                    invalid("模型用例字段不符合 Schema");
                 String title = requiredText(item, "title", 150);
                 String pagePath = requiredText(item, "pagePath", 512);
                 JsonNode stepsNode = item.get("steps");
@@ -55,13 +60,32 @@ public class CaseGenerationParser {
                     removeNullFields((com.fasterxml.jackson.databind.node.ObjectNode) step.get("expected"));
                     steps.add(strictJson.treeToValue(step, TestStep.class));
                 }
-                result.add(new Draft(title, pagePath, steps));
+                result.add(new Draft(title, pagePath, steps, parseTestData(item.get("testData"))));
             }
             return result;
         } catch (IOException | IllegalArgumentException exception) {
             invalid("模型输出不是合格的 JSON 用例");
             return List.of();
         }
+    }
+
+    private List<CaseTestData> parseTestData(JsonNode node) {
+        if (node == null || node.isNull()) return List.of();
+        if (!node.isArray() || node.size() > 30) invalid("模型测试数据不合法");
+        List<CaseTestData> result = new ArrayList<>();
+        for (JsonNode item : node) {
+            if (!item.isObject()) invalid("模型测试数据项不合法");
+            Set<String> fields = new HashSet<>();
+            item.fieldNames().forEachRemaining(fields::add);
+            if (!fields.contains("ref") || !Set.of("ref", "label", "value", "sensitive", "description")
+                .containsAll(fields)) invalid("模型测试数据字段不符合 Schema");
+            try {
+                result.add(strictJson.treeToValue(item, CaseTestData.class));
+            } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+                invalid("模型测试数据结构不合法");
+            }
+        }
+        return result;
     }
 
     private static void removeNullFields(com.fasterxml.jackson.databind.node.ObjectNode object) {

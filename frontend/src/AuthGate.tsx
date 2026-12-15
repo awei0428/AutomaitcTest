@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Button, ConfigProvider, Form, Input, Spin, theme } from 'antd';
 import { api, post, type AuthStatus } from './api';
 import App from './App';
+import PasswordReset from './PasswordReset';
 
 export default function AuthGate() {
   const [session, setSession] = useState<AuthStatus | null>(null);
@@ -10,6 +11,7 @@ export default function AuthGate() {
   const [workspaceName, setWorkspaceName] = useState('我的工作空间');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
   const refresh = () => api<AuthStatus>('/auth/status').then(setSession).catch(() => setError('无法连接后端服务'));
   useEffect(() => {
     void refresh();
@@ -41,9 +43,11 @@ export default function AuthGate() {
             <Form.Item label="用户名" required><Input autoComplete="username" value={username} onChange={event => setUsername(event.target.value)} placeholder="3–80 位字母或数字" /></Form.Item>
             <Form.Item label="密码" required><Input.Password autoComplete={session.setupRequired ? 'new-password' : 'current-password'} value={password} onChange={event => setPassword(event.target.value)} placeholder={session.setupRequired ? '至少 10 位' : '输入密码'} /></Form.Item>
             <Button htmlType="submit" type="primary" block size="large" loading={busy}>{session.setupRequired ? '创建管理员并进入' : '登录'}</Button>
+            {!session.setupRequired && <Button type="link" className="auth-forgot" onClick={() => setResetOpen(true)}>忘记密码？</Button>}
           </Form>}
         <div className="auth-foot">本地部署 · Chromium 执行 · 工作空间数据隔离</div>
       </div>
     </div>
+    <PasswordReset open={resetOpen} onClose={() => setResetOpen(false)} />
   </ConfigProvider>;
 }

@@ -21,6 +21,7 @@ public class ProjectRepository {
             rs.getString("description"),
             rs.getString("base_url"),
             rs.getString("status"),
+            rs.getBoolean("hidden"),
             rs.getString("dom_page_path"),
             toInstant(rs.getObject("dom_scanned_at", LocalDateTime.class)),
             toInstant(rs.getObject("created_at", LocalDateTime.class)),
@@ -52,28 +53,39 @@ public class ProjectRepository {
 
     public Optional<ProjectResponse> findById(long id, long workspaceId) {
         return jdbc.query(
-            "SELECT id, name, description, base_url, status, dom_page_path, dom_scanned_at, " +
-            "created_at, updated_at FROM test_project WHERE id = ? AND workspace_id = ?",
+            "SELECT id, name, description, base_url, status, hidden, dom_page_path, dom_scanned_at, " +
+            "created_at, updated_at FROM test_project WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL",
             MAPPER, id, workspaceId
         ).stream().findFirst();
     }
 
-    public List<ProjectResponse> list(long workspaceId, String status, int limit, int offset) {
-        String sql = "SELECT id, name, description, base_url, status, dom_page_path, dom_scanned_at, " +
-            "created_at, updated_at FROM test_project";
-        if (status == null) {
-            return jdbc.query(sql + " WHERE workspace_id=? ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
-                MAPPER, workspaceId, limit, offset);
+    public List<ProjectResponse> list(long workspaceId, String status, boolean includeHidden, int limit, int offset) {
+        StringBuilder sql = new StringBuilder("SELECT id, name, description, base_url, status, hidden, dom_page_path, " +
+            "dom_scanned_at, created_at, updated_at FROM test_project WHERE workspace_id=? AND deleted_at IS NULL");
+        List<Object> arguments = new java.util.ArrayList<>();
+        arguments.add(workspaceId);
+        if (!includeHidden) sql.append(" AND hidden=0");
+        if (status != null) {
+            sql.append(" AND status=?");
+            arguments.add(status);
         }
-        return jdbc.query(sql + " WHERE workspace_id=? AND status = ? ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
-            MAPPER, workspaceId, status, limit, offset);
+        sql.append(" ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?");
+        arguments.add(limit);
+        arguments.add(offset);
+        return jdbc.query(sql.toString(), MAPPER, arguments.toArray());
     }
 
-    public long count(long workspaceId, String status) {
-        Long value = status == null
-            ? jdbc.queryForObject("SELECT COUNT(*) FROM test_project WHERE workspace_id=?", Long.class, workspaceId)
-            : jdbc.queryForObject("SELECT COUNT(*) FROM test_project WHERE workspace_id=? AND status = ?",
-                Long.class, workspaceId, status);
+    public long count(long workspaceId, String status, boolean includeHidden) {
+        StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM test_project " +
+            "WHERE workspace_id=? AND deleted_at IS NULL");
+        List<Object> arguments = new java.util.ArrayList<>();
+        arguments.add(workspaceId);
+        if (!includeHidden) sql.append(" AND hidden=0");
+        if (status != null) {
+            sql.append(" AND status=?");
+            arguments.add(status);
+        }
+        Long value = jdbc.queryForObject(sql.toString(), Long.class, arguments.toArray());
         return value == null ? 0 : value;
     }
 
@@ -92,6 +104,21 @@ public class ProjectRepository {
     public void archive(long id) {
         jdbc.update("UPDATE test_project SET status = 'ARCHIVED', updated_at = UTC_TIMESTAMP(3) " +
             "WHERE id = ? AND status = 'ACTIVE'", id);
+    }
+
+    public void restore(long id, long workspaceId) {
+        jdbc.update("UPDATE test_project SET status='ACTIVE', updated_at=UTC_TIMESTAMP(3) " +
+            "WHERE id=? AND workspace_id=? AND deleted_at IS NULL", id, workspaceId);
+    }
+
+    public void setHidden(long id, long workspaceId, boolean hidden) {
+        jdbc.update("UPDATE test_project SET hidden=?, updated_at=UTC_TIMESTAMP(3) " +
+            "WHERE id=? AND workspace_id=? AND deleted_at IS NULL", hidden, id, workspaceId);
+    }
+
+    public void softDelete(long id, long workspaceId) {
+        jdbc.update("UPDATE test_project SET deleted_at=UTC_TIMESTAMP(3), hidden=1, " +
+            "updated_at=UTC_TIMESTAMP(3) WHERE id=? AND workspace_id=? AND deleted_at IS NULL", id, workspaceId);
     }
 
     @Transactional

@@ -19,6 +19,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class BrowserActionEngine {
+    private static final int NAVIGATION_TIMEOUT_MS = 15_000;
     public static class TestAssertionError extends AssertionError {
         private final String expected;
         private final String actual;
@@ -37,13 +38,20 @@ public class BrowserActionEngine {
     public void execute(Page page, TestStep step, DomScanResponse snapshot, String baseUrl, Map<String, String> inputs) {
         Map<String, DomElement> elements = snapshot.elements().stream()
             .collect(Collectors.toMap(DomElement::elementId, Function.identity()));
+        DomElement element = elements.get(step.targetElementId());
         Locator target = step.targetElementId() == null ? null : locate(page,
-            elements.get(step.targetElementId()), "waitForVisible".equals(step.action()));
+            element, "waitForVisible".equals(step.action()) || "assertVisible".equals(step.action()));
         JsonNode params = step.params();
         switch (step.action()) {
             case "goto" -> page.navigate(urlPolicy.validatePagePath(baseUrl, params.get("path").asText()),
-                new Page.NavigateOptions().setTimeout(15_000));
-            case "click" -> target.click();
+                new Page.NavigateOptions().setTimeout(NAVIGATION_TIMEOUT_MS));
+            case "click" -> {
+                if ("submit".equalsIgnoreCase(element.type())) {
+                    target.click(new Locator.ClickOptions().setTimeout(NAVIGATION_TIMEOUT_MS));
+                } else {
+                    target.click();
+                }
+            }
             case "fill" -> target.fill(value(params, inputs));
             case "clear" -> target.clear();
             case "selectOption" -> target.selectOption(params.get("value").asText());
@@ -143,8 +151,29 @@ public class BrowserActionEngine {
     }
 
     private static void assertUrl(Page page, String value) {
-        if (!page.url().contains(value)) throw new TestAssertionError("页面 URL 与预期不符",
-            shortText(value), safeUrl(page.url()));
+        String expected = value == null ? "" : value.trim();
+        long deadline = System.currentTimeMillis() + 5000;
+        String actual = page.url();
+        while (System.currentTimeMillis() < deadline) {
+            actual = page.url();
+            if (matchesUrl(actual, expected)) return;
+            page.waitForTimeout(100);
+        }
+        actual = page.url();
+        if (matchesUrl(actual, expected)) return;
+        throw new TestAssertionError("页面 URL 与预期不符：当前地址 " + safeUrl(actual) +
+            "，未包含 \"" + shortText(expected) + "\"", shortText(expected), safeUrl(actual));
+    }
+
+    private static boolean matchesUrl(String actual, String expected) {
+        if (actual == null || expected == null || expected.isBlank()) return false;
+        if (actual.contains(expected)) return true;
+        try {
+            return java.net.URLDecoder.decode(actual, java.nio.charset.StandardCharsets.UTF_8)
+                .contains(expected);
+        } catch (RuntimeException error) {
+            return false;
+        }
     }
 
     private static String value(JsonNode node, Map<String, String> inputs) {

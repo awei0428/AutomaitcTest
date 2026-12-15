@@ -1,6 +1,7 @@
 package com.graduation.smartwebtest.auth;
 
 import com.graduation.smartwebtest.api.ApiException;
+import com.graduation.smartwebtest.audit.AuditService;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -20,12 +21,16 @@ public class AuthService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final int SESSION_HOURS = 12;
     private final JdbcTemplate jdbc;
+    private final AuditService audit;
 
-    public AuthService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+    public AuthService(JdbcTemplate jdbc, AuditService audit) {
+        this.jdbc = jdbc;
+        this.audit = audit;
+    }
 
     public record LoginResult(String token, AuthContext.Principal user) {}
     public record WorkspaceInfo(String id, String name, String role) {}
-    public record UserInfo(String id, String username, String role, String status) {}
+    public record UserInfo(String id, String username, String email, String role, String status) {}
 
     public boolean setupRequired() {
         return jdbc.queryForObject("SELECT COUNT(*) FROM app_user", Long.class) == 0;
@@ -39,9 +44,11 @@ public class AuthService {
         String name = workspaceName == null ? "" : workspaceName.trim();
         if (name.isBlank() || name.length() > 100) invalid("工作空间名称不合法");
         jdbc.update("UPDATE workspace SET name=? WHERE id=1", name);
-        long userId = insertUser(username, password);
+        long userId = insertUser(username, password, null);
         jdbc.update("INSERT INTO workspace_member(workspace_id,user_id,role) VALUES (1,?,'ADMIN')", userId);
-        return session(userId, 1);
+        LoginResult result = session(userId, 1);
+        audit.record(result.user(), "ADMIN_BOOTSTRAP", "WORKSPACE", 1, "初始化管理员并创建工作空间：" + name);
+        return result;
     }
 
     @Transactional
@@ -54,7 +61,9 @@ public class AuthService {
         Long workspaceId = jdbc.query("SELECT workspace_id FROM workspace_member WHERE user_id=? ORDER BY workspace_id LIMIT 1",
             (rs, n) -> rs.getLong(1), userId).stream().findFirst().orElse(null);
         if (workspaceId == null) throw new ApiException(HttpStatus.FORBIDDEN, "NO_WORKSPACE", "账号尚未加入工作空间");
-        return session(userId, workspaceId);
+        LoginResult result = session(userId, workspaceId);
+        audit.record(result.user(), "LOGIN", "SESSION", null, "登录工作台");
+        return result;
     }
 
     public AuthContext.Principal fromSession(String token) {
@@ -77,8 +86,16 @@ public class AuthService {
             sha(token)).stream().findFirst().orElse(null);
     }
 
+    public String workspaceName(long workspaceId) {
+        return jdbc.query("SELECT name FROM workspace WHERE id=?", rs -> rs.next() ? rs.getString(1) : null,
+            workspaceId);
+    }
+
     public void logout(String token) {
-        if (token != null && !token.isBlank()) jdbc.update("DELETE FROM auth_session WHERE token_hash=?", sha(token));
+        if (token != null && !token.isBlank()) {
+            audit.record("LOGOUT", "SESSION", null, "退出工作台");
+            jdbc.update("DELETE FROM auth_session WHERE token_hash=?", sha(token));
+        }
     }
 
     public List<WorkspaceInfo> workspaces() {
@@ -97,6 +114,7 @@ public class AuthService {
         Long id = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
         jdbc.update("INSERT INTO workspace_settings(workspace_id,updated_at) VALUES (?,UTC_TIMESTAMP(3))", id);
         jdbc.update("INSERT INTO workspace_member(workspace_id,user_id,role) VALUES (?,?,'ADMIN')", id, admin.userId());
+        audit.record(admin, "WORKSPACE_CREATE", "WORKSPACE", id, "创建工作空间：" + trimmed);
         return new WorkspaceInfo(Long.toString(id), trimmed, "ADMIN");
     }
 
@@ -106,35 +124,64 @@ public class AuthService {
             Long.class, user.userId(), workspaceId) == 0)
             throw new ApiException(HttpStatus.FORBIDDEN, "WORKSPACE_FORBIDDEN", "无权进入此工作空间");
         jdbc.update("UPDATE auth_session SET workspace_id=? WHERE token_hash=?", workspaceId, sha(token));
-        return fromSession(token);
+        AuthContext.Principal switched = fromSession(token);
+        audit.record(switched, "WORKSPACE_SWITCH", "WORKSPACE", workspaceId, "切换工作空间");
+        return switched;
     }
 
     public List<UserInfo> users() {
         long workspaceId = AuthContext.admin().workspaceId();
-        return jdbc.query("SELECT u.id,u.username,m.role,u.status FROM app_user u " +
+        return jdbc.query("SELECT u.id,u.username,u.email,m.role,u.status FROM app_user u " +
             "JOIN workspace_member m ON m.user_id=u.id WHERE m.workspace_id=? ORDER BY u.id",
-            (rs, n) -> new UserInfo(Long.toString(rs.getLong(1)), rs.getString(2), rs.getString(3), rs.getString(4)),
+            (rs, n) -> new UserInfo(Long.toString(rs.getLong(1)), rs.getString(2), rs.getString(3),
+                rs.getString(4), rs.getString(5)),
             workspaceId);
     }
 
     @Transactional
-    public UserInfo createUser(String username, String password, String role) {
+    public UserInfo createUser(String username, String password, String role, String email) {
         long workspaceId = AuthContext.admin().workspaceId();
         validateCredentials(username, password);
-        if (!"USER".equals(role) && !"ADMIN".equals(role)) invalid("角色不合法");
+        if (!"USER".equals(role) && !"ADMIN".equals(role) && !"VIEWER".equals(role)) invalid("角色不合法");
         if (jdbc.queryForObject("SELECT COUNT(*) FROM app_user WHERE username=?", Long.class, username) > 0)
             throw new ApiException(HttpStatus.CONFLICT, "USERNAME_EXISTS", "用户名已存在");
-        long id = insertUser(username, password);
+        String normalizedEmail = normalizeEmail(email);
+        if (!normalizedEmail.isEmpty()) {
+            if (!validEmail(normalizedEmail)) invalid("邮箱格式不合法");
+            if (jdbc.queryForObject("SELECT COUNT(*) FROM app_user WHERE email=? AND email<>''",
+                Long.class, normalizedEmail) > 0)
+                throw new ApiException(HttpStatus.CONFLICT, "EMAIL_EXISTS", "该邮箱已被其他账号使用");
+        }
+        long id = insertUser(username, password, normalizedEmail.isEmpty() ? null : normalizedEmail);
         jdbc.update("INSERT INTO workspace_member(workspace_id,user_id,role) VALUES (?,?,?)", workspaceId, id, role);
-        return new UserInfo(Long.toString(id), username, role, "ACTIVE");
+        audit.record(AuthContext.current(), "MEMBER_CREATE", "USER", id,
+            "添加成员 " + username + "，权限 " + role);
+        return new UserInfo(Long.toString(id), username, normalizedEmail, role, "ACTIVE");
+    }
+
+    @Transactional
+    public void updateMemberEmail(long userId, String email) {
+        managedWorkspace(userId, true);
+        String normalizedEmail = normalizeEmail(email);
+        if (!normalizedEmail.isEmpty()) {
+            if (!validEmail(normalizedEmail)) invalid("邮箱格式不合法");
+            if (jdbc.queryForObject("SELECT COUNT(*) FROM app_user WHERE email=? AND id<>?",
+                Long.class, normalizedEmail, userId) > 0)
+                throw new ApiException(HttpStatus.CONFLICT, "EMAIL_EXISTS", "该邮箱已被其他账号使用");
+        }
+        jdbc.update("UPDATE app_user SET email=? WHERE id=?",
+            normalizedEmail.isEmpty() ? null : normalizedEmail, userId);
+        audit.record("MEMBER_EMAIL_UPDATE", "USER", userId,
+            normalizedEmail.isEmpty() ? "清除成员找回密码邮箱" : "更新成员找回密码邮箱：" + maskEmail(normalizedEmail));
     }
 
     @Transactional
     public void updateRole(long userId, String role) {
         long workspaceId = managedWorkspace(userId);
-        if (!"USER".equals(role) && !"ADMIN".equals(role)) invalid("角色不合法");
+        if (!"USER".equals(role) && !"ADMIN".equals(role) && !"VIEWER".equals(role)) invalid("角色不合法");
         jdbc.update("UPDATE workspace_member SET role=? WHERE user_id=? AND workspace_id=?",
             role, userId, workspaceId);
+        audit.record("MEMBER_ROLE_UPDATE", "USER", userId, "调整成员权限为 " + role);
     }
 
     @Transactional
@@ -149,12 +196,17 @@ public class AuthService {
         jdbc.update("UPDATE app_user SET password_hash=? WHERE id=?", hashPassword(password), userId);
         jdbc.update("DELETE FROM auth_session WHERE user_id=?", userId);
         jdbc.update("DELETE FROM mcp_access_token WHERE user_id=?", userId);
+        audit.record("MEMBER_PASSWORD_RESET", "USER", userId, "重置成员密码并撤销会话与 MCP 令牌");
     }
 
     private long managedWorkspace(long userId) {
+        return managedWorkspace(userId, false);
+    }
+
+    private long managedWorkspace(long userId, boolean allowSelf) {
         AuthContext.Principal admin = AuthContext.admin();
         long workspaceId = admin.workspaceId();
-        if (admin.userId() == userId)
+        if (!allowSelf && admin.userId() == userId)
             throw new ApiException(HttpStatus.CONFLICT, "SELF_MANAGEMENT", "请由其他管理员管理此账号");
         jdbc.queryForObject("SELECT id FROM workspace WHERE id=? FOR UPDATE", Long.class, workspaceId);
         if (jdbc.query("SELECT role FROM workspace_member WHERE user_id=? AND workspace_id=? FOR UPDATE",
@@ -173,12 +225,14 @@ public class AuthService {
         jdbc.update("DELETE FROM mcp_access_token WHERE user_id=? AND workspace_id=?", user.userId(), user.workspaceId());
         jdbc.update("INSERT INTO mcp_access_token(token_hash,user_id,workspace_id,created_at) " +
             "VALUES (?,?,?,UTC_TIMESTAMP(3))", sha(token), user.userId(), user.workspaceId());
+        audit.record(user, "MCP_TOKEN_ROTATE", "MCP_TOKEN", null, "轮换当前工作空间的 MCP 令牌");
         return token;
     }
 
     public void revokeMcpToken() {
         AuthContext.Principal user = AuthContext.current();
         jdbc.update("DELETE FROM mcp_access_token WHERE user_id=? AND workspace_id=?", user.userId(), user.workspaceId());
+        audit.record(user, "MCP_TOKEN_REVOKE", "MCP_TOKEN", null, "撤销当前工作空间的 MCP 令牌");
     }
 
     private LoginResult session(long userId, long workspaceId) {
@@ -189,9 +243,9 @@ public class AuthService {
         return new LoginResult(token, fromSession(token));
     }
 
-    private long insertUser(String username, String password) {
-        jdbc.update("INSERT INTO app_user(username,password_hash,created_at) VALUES (?,?,UTC_TIMESTAMP(3))",
-            username, hashPassword(password));
+    private long insertUser(String username, String password, String email) {
+        jdbc.update("INSERT INTO app_user(username,email,password_hash,created_at) VALUES (?,?,?,UTC_TIMESTAMP(3))",
+            username, email, hashPassword(password));
         return jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
     }
 
@@ -201,7 +255,23 @@ public class AuthService {
             invalid("用户名需为 3–80 位字母数字或 ._-；密码需为 10–128 位");
     }
 
-    private static String hashPassword(String password) {
+    static String normalizeEmail(String value) {
+        return value == null ? "" : value.trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    static boolean validEmail(String value) {
+        return value != null && value.length() <= 255 &&
+            value.matches("[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?" +
+                "(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+");
+    }
+
+    private static String maskEmail(String email) {
+        int at = email.indexOf('@');
+        if (at <= 1) return "***" + (at >= 0 ? email.substring(at) : "");
+        return email.charAt(0) + "***" + email.substring(at);
+    }
+
+    static String hashPassword(String password) {
         byte[] salt = new byte[16]; RANDOM.nextBytes(salt);
         return "pbkdf2$210000$" + Base64.getEncoder().encodeToString(salt) + "$" +
             Base64.getEncoder().encodeToString(derive(password, salt));

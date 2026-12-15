@@ -2,6 +2,15 @@ server:
   address: 127.0.0.1
   port: 9000
 
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: never
+
 spring:
   application:
     name: smart-web-test
@@ -13,8 +22,15 @@ spring:
     enabled: true
 
 app:
+  auth:
+    password-reset:
+      ttl-minutes: ${AUTH_RESET_TTL_MINUTES:10}
+      resend-cooldown-seconds: ${AUTH_RESET_RESEND_SECONDS:60}
+      max-attempts: ${AUTH_RESET_MAX_ATTEMPTS:5}
+      max-per-hour: ${AUTH_RESET_MAX_PER_HOUR:5}
   targets:
-    allowed-origins: ${TARGET_ALLOWED_ORIGINS:http://localhost:5000,http://127.0.0.1:5000,http://127.0.0.1:8088}
+
+    allowed-origins: ${TARGET_ALLOWED_ORIGINS:http://127.0.0.1:8088}
   ai:
     base-url: ${AI_BASE_URL:}
     model: ${AI_MODEL:}
@@ -26,3 +42,5 @@ app:
     token: ${MCP_TOKEN:}
   reports:
     pdf-font: ${REPORT_PDF_FONT:}
+  runs:
+    failure-keep-open-seconds: ${RUN_KEEP_OPEN_SECONDS:300}

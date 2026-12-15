@@ -32,9 +32,10 @@ public class ProjectController {
     public PageResponse<ProjectResponse> list(
         @RequestParam(defaultValue = "1") int page,
         @RequestParam(defaultValue = "20") int size,
-        @RequestParam(required = false) String status
+        @RequestParam(required = false) String status,
+        @RequestParam(defaultValue = "false") boolean includeHidden
     ) {
-        return service.list(page, size, status);
+        return service.list(page, size, status, includeHidden);
     }
 
     @GetMapping("/{projectId}")
@@ -48,7 +49,25 @@ public class ProjectController {
     }
 
     @DeleteMapping("/{projectId}")
+    public ResponseEntity<Void> delete(@PathVariable long projectId) {
+        service.delete(projectId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/{projectId}/archive")
     public ProjectResponse archive(@PathVariable long projectId) {
         return service.archive(projectId);
+    }
+
+    @PostMapping("/{projectId}/restore")
+    public ProjectResponse restore(@PathVariable long projectId) {
+        return service.restore(projectId);
+    }
+
+    public record VisibilityRequest(boolean hidden) {}
+
+    @PutMapping("/{projectId}/visibility")
+    public ProjectResponse visibility(@PathVariable long projectId, @RequestBody VisibilityRequest request) {
+        return service.setHidden(projectId, request.hidden());
     }
 }

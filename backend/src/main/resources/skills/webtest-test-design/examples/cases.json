@@ -1,0 +1,73 @@
+{
+  "cases": [
+    {
+      "title": "登录-错误密码显示错误提示",
+      "requirementText": "使用已注册邮箱和错误密码登录，页面应停留在登录页并显示认证失败提示。",
+      "pagePath": "/login",
+      "additionalPages": [],
+      "coverage": {
+        "caseType": "NEGATIVE",
+        "technique": "EQUIVALENCE",
+        "priority": "P0",
+        "tags": ["login", "error-message", "form-validation"]
+      },
+      "testData": [
+        {"ref": "RUN_INPUT_EMAIL", "label": "登录邮箱", "value": "", "sensitive": false,
+         "description": "需要真实已注册邮箱，运行时人工填写"},
+        {"ref": "RUN_INPUT_PASSWORD", "label": "错误密码", "value": "WrongPass-1", "sensitive": true,
+         "description": "负向等价类：格式合法但错误的密码"}
+      ],
+      "steps": [
+        {"action": "goto", "targetElementId": null, "params": {"path": "/login"}, "expected": {"kind": "none"}},
+        {"action": "fill", "targetElementId": "E015", "params": {"secretRef": "RUN_INPUT_EMAIL"}, "expected": {"kind": "none"}},
+        {"action": "fill", "targetElementId": "E016", "params": {"secretRef": "RUN_INPUT_PASSWORD"}, "expected": {"kind": "none"}},
+        {"action": "click", "targetElementId": "E019", "params": {}, "expected": {"kind": "none"}},
+        {"action": "assertText", "targetElementId": null, "params": {"value": "Authentication failed", "match": "contains"}, "expected": {"kind": "textVisible", "value": "Authentication failed"}}
+      ]
+    },
+    {
+      "title": "注册-邮箱必填与边界长度",
+      "requirementText": "注册页邮箱为空时提示必填；输入超长邮箱时提示格式或长度错误。",
+      "pagePath": "/registration",
+      "additionalPages": [],
+      "coverage": {
+        "caseType": "BOUNDARY",
+        "technique": "BOUNDARY",
+        "priority": "P1",
+        "tags": ["registration", "required", "length"]
+      },
+      "steps": [
+        {"action": "goto", "targetElementId": null, "params": {"path": "/registration"}, "expected": {"kind": "none"}},
+        {"action": "fill", "targetElementId": "E010", "params": {"value": ""}, "expected": {"kind": "none"}},
+        {"action": "click", "targetElementId": "E020", "params": {}, "expected": {"kind": "none"}},
+        {"action": "assertText", "targetElementId": null, "params": {"value": "required", "match": "contains"}, "expected": {"kind": "textVisible", "value": "required"}}
+      ]
+    },
+    {
+      "title": "登录后跳转账户中心（跨页）",
+      "requirementText": "正确凭据登录后进入首页，再从账户入口进入账户中心，应显示 Sign out。",
+      "pagePath": "/login",
+      "additionalPages": ["/"],
+      "coverage": {
+        "caseType": "FLOW",
+        "technique": "STATE_TRANSITION",
+        "priority": "P0",
+        "tags": ["login", "navigation", "session"]
+      },
+      "testData": [
+        {"ref": "RUN_INPUT_EMAIL", "label": "登录邮箱", "value": "", "sensitive": false,
+         "description": "需要真实已注册邮箱，运行时人工填写"},
+        {"ref": "RUN_INPUT_PASSWORD", "label": "登录密码", "value": "", "sensitive": true,
+         "description": "真实密码不写入用例，运行时人工填写"}
+      ],
+      "steps": [
+        {"action": "goto", "targetElementId": null, "params": {"path": "/login"}, "expected": {"kind": "none"}},
+        {"action": "fill", "targetElementId": "P1_E015", "params": {"secretRef": "RUN_INPUT_EMAIL"}, "expected": {"kind": "none"}},
+        {"action": "fill", "targetElementId": "P1_E016", "params": {"secretRef": "RUN_INPUT_PASSWORD"}, "expected": {"kind": "none"}},
+        {"action": "click", "targetElementId": "P1_E019", "params": {}, "expected": {"kind": "none"}},
+        {"action": "goto", "targetElementId": null, "params": {"path": "/"}, "expected": {"kind": "none"}},
+        {"action": "assertVisible", "targetElementId": "P2_E035", "params": {}, "expected": {"kind": "elementVisible", "elementId": "P2_E035"}}
+      ]
+    }
+  ]
+}

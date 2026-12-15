@@ -1,9 +1,9 @@
 package com.graduation.smartwebtest.dom;
 
-final class DomExtractionScript {
+public final class DomExtractionScript {
     private DomExtractionScript() {}
 
-    static final String SCRIPT = """
+    public static final String SCRIPT = """
         (() => {
           const maxElements = 200;
           const cut = (value, length) => {
@@ -11,6 +11,10 @@ final class DomExtractionScript {
             return text ? text.slice(0, length) : null;
           };
           const attr = (el, name) => cut(el.getAttribute(name), 160);
+          const intAttr = (el, name) => {
+            const value = el.getAttribute(name);
+            return value && /^\\d{1,6}$/.test(value) ? Number(value) : null;
+          };
           const visible = (el) => {
             const style = getComputedStyle(el);
             return style.display !== 'none' && style.visibility !== 'hidden' &&
@@ -95,7 +99,11 @@ final class DomExtractionScript {
             return {
               elementId: 'E' + String(index + 1).padStart(3, '0'),
               tagName, type, role, id, name, placeholder, ariaLabel, label,
-              text, href, options, locatorCandidates: candidates
+              text, href, options, locatorCandidates: candidates,
+              maxLength: intAttr(el, 'maxlength'),
+              minLength: intAttr(el, 'minlength'),
+              required: el.hasAttribute('required') ? true : null,
+              pattern: attr(el, 'pattern')
             };
           });
           return {elements, totalElements: nodes.length, truncated: nodes.length > maxElements};

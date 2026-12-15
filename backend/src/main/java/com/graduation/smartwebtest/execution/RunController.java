@@ -1,7 +1,9 @@
 package com.graduation.smartwebtest.execution;
 
+import com.graduation.smartwebtest.audit.AuditService;
 import com.graduation.smartwebtest.project.PageResponse;
 import java.net.URI;
+import java.util.List;
 import java.util.Map;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -20,22 +22,40 @@ public class RunController {
     private final RunService service;
     private final ReportAnalysisService analysis;
     private final ReportExporter exporter;
-    public RunController(RunService service, ReportAnalysisService analysis, ReportExporter exporter) {
+    private final AuditService audit;
+    public RunController(RunService service, ReportAnalysisService analysis, ReportExporter exporter,
+                         AuditService audit) {
         this.service = service;
         this.analysis = analysis;
         this.exporter = exporter;
+        this.audit = audit;
     }
 
     public record ExportRequest(String editedTitle, String editedAnalysis) {}
-    public record StartRequest(Integer version, Map<String, String> inputs, boolean visibleBrowser) {}
+    public record StartRequest(Integer version, Map<String, String> inputs, boolean visibleBrowser,
+                               Boolean keepBrowserOpenOnFailure) {}
 
     @PostMapping("/cases/{caseId}/runs")
     public ResponseEntity<RunResponse> start(@PathVariable long caseId,
         @RequestBody(required = false) StartRequest request) {
+        boolean visible = request != null && request.visibleBrowser();
+        boolean keepOpen = request == null || request.keepBrowserOpenOnFailure() == null
+            || request.keepBrowserOpenOnFailure();
         RunResponse created = service.start(caseId, request == null ? null : request.version(),
-            request == null ? null : request.inputs(), request != null && request.visibleBrowser());
+            request == null ? null : request.inputs(), visible, keepOpen);
         return ResponseEntity.accepted().location(URI.create("/api/v1/runs/" + created.id()))
             .body(created);
+    }
+
+    @PostMapping("/cases/{caseId}/runs/batch")
+    public ResponseEntity<List<RunResponse>> startBatch(@PathVariable long caseId,
+        @RequestBody(required = false) StartRequest request) {
+        boolean visible = request != null && request.visibleBrowser();
+        boolean keepOpen = request == null || request.keepBrowserOpenOnFailure() == null
+            || request.keepBrowserOpenOnFailure();
+        List<RunResponse> created = service.startBatch(caseId,
+            request == null ? null : request.version(), visible, keepOpen);
+        return ResponseEntity.accepted().body(created);
     }
 
     @GetMapping("/runs/{runId}")
@@ -43,6 +63,9 @@ public class RunController {
 
     @GetMapping("/runs/{runId}/progress")
     public RunService.Progress progress(@PathVariable long runId) { return service.progress(runId); }
+
+    @GetMapping("/runs/{runId}/variables")
+    public Map<String, String> variables(@PathVariable long runId) { return service.variables(runId); }
 
     @PostMapping("/runs/{runId}/stop")
     public RunService.Progress stop(@PathVariable long runId) { return service.requestStop(runId); }
@@ -60,7 +83,9 @@ public class RunController {
     @PostMapping("/runs/{runId}/report/ai-analysis")
     public ReportResponse analyze(@PathVariable long runId) {
         service.report(runId);
-        return analysis.regenerate(runId);
+        ReportResponse report = analysis.regenerate(runId);
+        audit.record("REPORT_ANALYZE", "RUN", runId, "重新生成 AI 报告分析");
+        return report;
     }
 
     @PostMapping("/runs/{runId}/report/export")
@@ -69,6 +94,7 @@ public class RunController {
         byte[] file = exporter.export(service.report(runId), format,
             request == null ? null : request.editedTitle(),
             request == null ? null : request.editedAnalysis());
+        audit.record("REPORT_EXPORT", "RUN", runId, "导出执行报告，格式 " + format);
         String contentType = switch (format) {
             case "md" -> "text/markdown; charset=UTF-8";
             case "mdzip" -> "application/zip";

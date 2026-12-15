@@ -5,6 +5,13 @@
 *.pem
 *.key
 
+# Personal / local-only materials
+Secret.md
+Secret.assets/
+论文/
+周记/
+修改意见.assets/
+
 # Future build and runtime artifacts
 node_modules/
 dist/

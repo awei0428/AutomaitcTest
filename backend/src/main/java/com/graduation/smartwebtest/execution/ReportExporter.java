@@ -34,13 +34,14 @@ import javax.imageio.ImageIO;
 @Service
 public class ReportExporter {
     private final SettingsService settings;
-    private final RunService runs;
     private final String configuredFont;
-    public ReportExporter(SettingsService settings, RunService runs,
-        @Value("${app.reports.pdf-font:}") String font) {
+    private final Path screenshotRoot;
+    public ReportExporter(SettingsService settings,
+        @Value("${app.reports.pdf-font:}") String font,
+        @Value("${app.reports.screenshot-dir:./data/screenshots}") String screenshotDir) {
         this.settings = settings;
-        this.runs = runs;
         this.configuredFont = font;
+        this.screenshotRoot = Path.of(screenshotDir).toAbsolutePath().normalize();
     }
 
     public byte[] export(ReportResponse report, String format, String editedTitle, String editedAnalysis) {
@@ -58,6 +59,116 @@ public class ReportExporter {
             default -> throw new ApiException(HttpStatus.BAD_REQUEST, "REPORT_FORMAT_INVALID",
                 "仅支持 md、mdzip、docx、pdf");
         };
+    }
+
+    /** 邮件正文使用的 HTML 报告。失败截图以内联 data URI 展示，便于直接阅读。 */
+    public String html(ReportResponse report, String title, String analysis) {
+        RunResponse run = report.run();
+        StringBuilder out = new StringBuilder();
+        out.append("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"UTF-8\">")
+            .append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+            .append("<title>").append(htmlSafe(title)).append("</title></head>")
+            .append("<body style=\"margin:0;padding:24px;background:#f4f5f7;font-family:'Microsoft YaHei',Arial,sans-serif;color:#272a31;\">")
+            .append("<div style=\"max-width:860px;margin:0 auto;background:#fff;border:1px solid #e3e5ea;border-radius:10px;overflow:hidden;\">")
+            .append("<div style=\"background:#373157;color:#fff;padding:20px 26px;\">")
+            .append("<div style=\"font-size:12px;letter-spacing:2px;opacity:.85;\">WEBTEST · 自动化测试报告</div>")
+            .append("<h1 style=\"margin:6px 0 0;font-size:22px;\">").append(htmlSafe(title)).append("</h1></div>")
+            .append("<div style=\"padding:22px 26px;\">");
+        String statusColor = "PASSED".equals(run.status()) ? "#168766" : "FAILED".equals(run.status()) ? "#c0392b" : "#8a6d3b";
+        out.append("<div style=\"display:flex;align-items:center;gap:12px;margin-bottom:16px;\">")
+            .append("<span style=\"display:inline-block;padding:4px 12px;border-radius:999px;background:")
+            .append(statusColor).append(";color:#fff;font-size:13px;\">")
+            .append(htmlSafe(stateLabel(run.status()))).append("</span>")
+            .append("<span style=\"color:#5a5f6b;font-size:13px;\">报告编号 WT-").append(run.id())
+            .append(" · 生成于 ").append(htmlSafe(time(report.generatedAt()))).append("</span></div>");
+        out.append("<table style=\"width:100%;border-collapse:collapse;font-size:13px;margin-bottom:18px;\">");
+        overviewRow(out, "项目", safe(report.projectName()) + "（#" + run.projectId() + "）");
+        overviewRow(out, "用例", safe(report.caseTitle()) + "（#" + run.caseId() + " v" + run.caseVersion() + "）");
+        overviewRow(out, "目标站点", safe(report.targetUrl()) + safe(report.pagePath()));
+        overviewRow(out, "执行时间", time(run.startedAt()) + " 至 " + time(run.finishedAt()));
+        overviewRow(out, "通过 / 失败", run.passedCount() + " / " + run.failedCount());
+        overviewRow(out, "失败原因", safe(run.failureReason()));
+        out.append("</table>");
+        out.append("<h2 style=\"font-size:16px;color:#373157;border-left:4px solid #a995eb;padding-left:9px;\">测试数据</h2>")
+            .append("<table style=\"width:100%;border-collapse:collapse;font-size:12px;margin-bottom:18px;\">");
+        if (report.testData() == null || report.testData().isEmpty()) {
+            overviewRow(out, "测试数据", "本次运行没有运行时测试数据");
+        } else {
+            for (var entry : report.testData().entrySet()) overviewRow(out, entry.getKey(), entry.getValue());
+        }
+        out.append("</table>");
+        out.append("<h2 style=\"font-size:16px;color:#373157;border-left:4px solid #a995eb;padding-left:9px;\">执行结论</h2>")
+            .append("<p style=\"font-size:13px;line-height:1.8;color:#3b3f49;\">").append(htmlSafe(safe(report.summary()))).append("</p>");
+        out.append("<h2 style=\"font-size:16px;color:#373157;border-left:4px solid #a995eb;padding-left:9px;\">步骤记录</h2>")
+            .append("<table style=\"width:100%;border-collapse:collapse;font-size:12px;\">")
+            .append("<tr style=\"background:#f1f2f5;color:#4b4f59;\"><th style=\"padding:8px;text-align:left;\">#</th>")
+            .append("<th style=\"padding:8px;text-align:left;\">动作</th><th style=\"padding:8px;text-align:left;\">结果</th>")
+            .append("<th style=\"padding:8px;text-align:left;\">说明</th><th style=\"padding:8px;text-align:left;\">耗时</th></tr>");
+        for (StepResult step : report.steps()) {
+            boolean failed = "FAILED".equals(step.status());
+            out.append("<tr style=\"border-top:1px solid #eceef2;\">")
+                .append("<td style=\"padding:8px;\">").append(step.stepIndex()).append("</td>")
+                .append("<td style=\"padding:8px;\">").append(htmlSafe(step.action())).append("</td>")
+                .append("<td style=\"padding:8px;color:").append(failed ? "#c0392b" : "#168766").append(";font-weight:600;\">")
+                .append(failed ? "失败" : "通过").append("</td>")
+                .append("<td style=\"padding:8px;\">").append(htmlSafe(step.message())).append("</td>")
+                .append("<td style=\"padding:8px;white-space:nowrap;\">").append(step.durationMs()).append(" ms</td></tr>");
+            if (failed) {
+                out.append("<tr><td colspan=\"5\" style=\"padding:8px 10px 12px 36px;background:#fdf6f5;font-size:12px;color:#6b4a45;\">")
+                    .append("页面：").append(htmlSafe(safe(step.pageUrl())))
+                    .append(" · 预期：").append(htmlSafe(safe(step.expectedSummary())))
+                    .append(" · 实际：").append(htmlSafe(safe(step.actualSummary())))
+                    .append(" · 阶段：").append(htmlSafe(safe(step.failureStage())))
+                    .append("</td></tr>");
+            }
+        }
+        out.append("</table>");
+        out.append("<h2 style=\"font-size:16px;color:#373157;border-left:4px solid #a995eb;padding-left:9px;\">分析与建议</h2>")
+            .append("<p style=\"font-size:13px;line-height:1.8;color:#3b3f49;white-space:pre-wrap;\">")
+            .append(htmlSafe(analysis == null || analysis.isBlank() ? "未配置或未完成 AI 分析。" : analysis)).append("</p>");
+        boolean shown = false;
+        int imageCount = 0;
+        for (StepResult step : report.steps()) {
+            if (step.screenshotUrl() == null) continue;
+            if (imageCount >= 3) break;
+            try {
+                byte[] image = screenshot(report, step);
+                if (image.length > 1_200_000) continue;
+                if (!shown) out.append("<h2 style=\"font-size:16px;color:#373157;border-left:4px solid #a995eb;padding-left:9px;\">失败截图</h2>");
+                shown = true;
+                imageCount++;
+                out.append("<div style=\"margin:10px 0 18px;\"><div style=\"font-size:12px;color:#6b707c;margin-bottom:6px;\">步骤 ")
+                    .append(step.stepIndex()).append(" 失败截图</div><img alt=\"步骤 ")
+                    .append(step.stepIndex()).append(" 失败截图\" style=\"max-width:100%;border:1px solid #dcdfe5;border-radius:6px;\" src=\"data:image/png;base64,")
+                    .append(java.util.Base64.getEncoder().encodeToString(image)).append("\"></div>");
+            } catch (RuntimeException ignored) { }
+        }
+        out.append("<p style=\"margin-top:20px;border-top:1px solid #e6e8ec;padding-top:12px;font-size:11px;color:#8a8f99;\">")
+            .append("执行状态、计数和步骤记录来自 Playwright；分析文字仅供参考。此邮件由 WebTest 工作台自动发送。</p>")
+            .append("</div></div></body></html>");
+        return out.toString();
+    }
+
+    private static void overviewRow(StringBuilder out, String label, String value) {
+        out.append("<tr><td style=\"padding:6px 10px;background:#f7f8fa;color:#666b76;width:110px;\">")
+            .append(htmlSafe(label)).append("</td><td style=\"padding:6px 10px;border-bottom:1px solid #eef0f3;\">")
+            .append(htmlSafe(value)).append("</td></tr>");
+    }
+
+    private static String stateLabel(String status) {
+        return switch (status == null ? "" : status) {
+            case "PASSED" -> "通过";
+            case "FAILED" -> "失败";
+            case "CANCELLED" -> "已停止";
+            case "RUNNING" -> "执行中";
+            default -> status;
+        };
+    }
+
+    private static String htmlSafe(String value) {
+        if (value == null) return "";
+        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace("\"", "&quot;").replace("'", "&#39;");
     }
 
     private String markdown(ReportResponse report, String title, String analysis, boolean portable) {
@@ -79,8 +190,17 @@ public class ReportExporter {
         out.append("- 通过步骤：").append(run.passedCount()).append("\n");
         out.append("- 失败步骤：").append(run.failedCount()).append("\n");
         out.append("- 失败原因：").append(safe(run.failureReason())).append("\n\n");
-        out.append("## 二、执行结论\n\n").append(safe(report.summary())).append("\n\n");
-        out.append("## 三、步骤记录\n\n");
+        out.append("## 二、测试数据（运行时实际值）\n\n");
+        if (report.testData() == null || report.testData().isEmpty()) {
+            out.append("本次运行没有运行时测试数据。\n\n");
+        } else {
+            for (var entry : report.testData().entrySet()) {
+                out.append("- `").append(entry.getKey()).append("` = `").append(safe(entry.getValue())).append("`\n");
+            }
+            out.append("\n");
+        }
+        out.append("## 三、执行结论\n\n").append(safe(report.summary())).append("\n\n");
+        out.append("## 四、步骤记录\n\n");
         for (StepResult step : report.steps()) {
             out.append("### 步骤 ").append(step.stepIndex()).append("：")
                 .append(step.action()).append("\n\n");
@@ -99,7 +219,7 @@ public class ReportExporter {
                     .append(")\n");
             out.append("\n");
         }
-        out.append("## 四、缺陷记录\n\n");
+        out.append("## 五、缺陷记录\n\n");
         boolean hasDefect = false;
         for (StepResult step : report.steps()) {
             if (!step.status().equals("FAILED")) continue;
@@ -113,7 +233,7 @@ public class ReportExporter {
             out.append("- 诊断：").append(safe(step.message())).append("\n\n");
         }
         if (!hasDefect) out.append("本次执行没有记录到失败步骤。\n\n");
-        out.append("## 五、分析与建议\n\n");
+        out.append("## 六、分析与建议\n\n");
         out.append(analysis == null || analysis.isBlank() ? "未配置或未完成 AI 分析。" : analysis).append("\n\n");
         out.append("> 执行状态、计数和步骤记录来自 Playwright；分析文字仅供参考。\n");
         return out.toString();
@@ -151,9 +271,18 @@ public class ReportExporter {
             row(table, "执行时间", time(run.startedAt()) + " 至 " + time(run.finishedAt()));
             row(table, "通过 / 失败", run.passedCount() + " / " + run.failedCount());
             row(table, "失败原因", safe(run.failureReason()));
-            heading(doc, "二、执行结论");
+            heading(doc, "二、测试数据（运行时实际值）");
+            if (report.testData() == null || report.testData().isEmpty()) {
+                paragraph(doc, "本次运行没有运行时测试数据。", 10, false);
+            } else {
+                XWPFTable dataTable = doc.createTable(1, 2);
+                for (var entry : report.testData().entrySet()) {
+                    row(dataTable, entry.getKey(), safe(entry.getValue()));
+                }
+            }
+            heading(doc, "三、执行结论");
             paragraph(doc, safe(report.summary()), 11, false);
-            heading(doc, "三、步骤记录");
+            heading(doc, "四、步骤记录");
             for (StepResult step : report.steps()) {
                 paragraph(doc, "步骤 " + step.stepIndex() + "  " + step.action() + "  " +
                     step.status() + "  " + step.durationMs() + " ms", 11, true);
@@ -164,7 +293,7 @@ public class ReportExporter {
                 if (step.screenshotUrl() != null)
                     paragraph(doc, "失败截图：" + step.screenshotUrl(), 10, false);
             }
-            heading(doc, "四、缺陷记录");
+            heading(doc, "五、缺陷记录");
             boolean hasDefect = false;
             for (StepResult step : report.steps()) {
                 if (!step.status().equals("FAILED")) continue;
@@ -175,11 +304,11 @@ public class ReportExporter {
                     "\n诊断：" + safe(step.message()), 10, false);
             }
             if (!hasDefect) paragraph(doc, "本次执行没有记录到失败步骤。", 10, false);
-            heading(doc, "五、分析与建议");
+            heading(doc, "六、分析与建议");
             paragraph(doc, analysis == null || analysis.isBlank() ?
                 "未配置或未完成 AI 分析。" : analysis, 11, false);
             boolean hasScreenshot = report.steps().stream().anyMatch(s -> s.screenshotUrl() != null);
-            if (hasScreenshot) heading(doc, "六、失败截图");
+            if (hasScreenshot) heading(doc, "七、失败截图");
             for (StepResult step : report.steps()) {
                 if (step.screenshotUrl() == null) continue;
                 byte[] image = screenshot(report, step);
@@ -326,8 +455,15 @@ public class ReportExporter {
 
     private byte[] screenshot(ReportResponse report, StepResult step) {
         String url = step.screenshotUrl();
-        return runs.screenshot(Long.parseLong(report.run().id()),
-            url.substring(url.lastIndexOf('/') + 1));
+        String name = url.substring(url.lastIndexOf('/') + 1);
+        Path path = screenshotRoot.resolve(report.run().id()).resolve(name).normalize();
+        if (!path.startsWith(screenshotRoot)) throw new ApiException(HttpStatus.NOT_FOUND,
+            "SCREENSHOT_NOT_FOUND", "截图不存在");
+        try {
+            return Files.readAllBytes(path);
+        } catch (IOException error) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "SCREENSHOT_NOT_FOUND", "截图不存在");
+        }
     }
 
     private Path fontPath() {

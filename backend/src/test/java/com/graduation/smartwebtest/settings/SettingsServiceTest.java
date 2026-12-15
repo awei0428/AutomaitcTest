@@ -5,13 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 
 import com.graduation.smartwebtest.api.ApiException;
+import com.graduation.smartwebtest.audit.AuditService;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class SettingsServiceTest {
     private final SettingsService settings = new SettingsService(mock(JdbcTemplate.class),
-        "", "", "", "", "api.openai.com,localhost,127.0.0.1",
-        "http://localhost:5000");
+        new SecretCipher(""), mock(AuditService.class), "", "", "",
+        "api.openai.com,localhost,127.0.0.1", "http://localhost:8088");
 
     @Test
     void acceptsOnlyExplicitModelHosts() {

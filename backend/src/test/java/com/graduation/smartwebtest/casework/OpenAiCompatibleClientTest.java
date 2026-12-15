@@ -23,7 +23,7 @@ import static org.mockito.Mockito.when;
 class OpenAiCompatibleClientTest {
     private final ObjectMapper json = new ObjectMapper();
     private final DomScanResponse snapshot = new DomScanResponse(
-        "http://localhost:5000/login", "/login", Instant.now(), List.of(), false, 0, 0);
+        "http://localhost:8088/login", "/login", Instant.now(), List.of(), false, 0, 0);
 
     @Test
     void sendsSchemaAndCompactDomToCompatibleEndpoint() throws Exception {

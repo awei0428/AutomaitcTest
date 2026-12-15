@@ -66,7 +66,13 @@ public class CaseController {
     }
 
     @DeleteMapping("/cases/{caseId}")
-    public CaseResponse archive(@PathVariable long caseId) {
-        return service.archive(caseId);
+    public CaseService.CaseDeleteResult delete(@PathVariable long caseId) {
+        return service.delete(caseId);
+    }
+
+    @PostMapping("/projects/{projectId}/cases/delete")
+    public CaseService.CaseDeleteResult deleteBatch(@PathVariable long projectId,
+        @RequestBody CaseService.BatchDeleteRequest request) {
+        return service.deleteBatch(projectId, request);
     }
 }

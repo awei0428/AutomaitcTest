@@ -25,9 +25,10 @@ public class AuthController {
     public AuthController(AuthService auth) { this.auth = auth; }
 
     public record Credentials(String username, String password, String workspaceName) {}
-    public record NewUser(String username, String password, String role) {}
+    public record NewUser(String username, String password, String role, String email) {}
     public record MemberRole(String role) {}
     public record MemberPassword(String password) {}
+    public record MemberEmail(String email) {}
     public record WorkspaceName(String name) {}
     public record Status(boolean setupRequired, AuthContext.Principal user,
                          List<AuthService.WorkspaceInfo> workspaces) {}
@@ -83,7 +84,13 @@ public class AuthController {
 
     @PostMapping("/users")
     public AuthService.UserInfo createUser(@RequestBody NewUser input) {
-        return auth.createUser(input.username(), input.password(), input.role());
+        return auth.createUser(input.username(), input.password(), input.role(), input.email());
+    }
+
+    @PutMapping("/users/{id}/email")
+    public Map<String, Boolean> updateEmail(@PathVariable long id, @RequestBody MemberEmail input) {
+        auth.updateMemberEmail(id, input.email());
+        return Map.of("updated", true);
     }
 
     @PutMapping("/users/{id}/role")

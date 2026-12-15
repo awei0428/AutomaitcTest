@@ -12,6 +12,9 @@ public record CaseResponse(
     String pagePath,
     DomScanResponse elementMap,
     List<TestStep> steps,
+    CaseCoverage coverage,
+    List<CaseTestData> testData,
+    List<CaseDataSet> dataSets,
     String source,
     String status,
     int version,
@@ -19,6 +22,6 @@ public record CaseResponse(
     Instant updatedAt
 ) {
     public CaseSummary summary() {
-        return new CaseSummary(id, projectId, title, pagePath, source, status, version, updatedAt);
+        return new CaseSummary(id, projectId, title, pagePath, coverage, source, status, version, updatedAt);
     }
 }

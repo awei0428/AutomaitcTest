@@ -16,6 +16,7 @@ public final class AuthContext {
         if (principal == null) throw new ApiException(HttpStatus.UNAUTHORIZED, "AUTH_REQUIRED", "请先登录");
         return principal;
     }
+    public static Principal currentOrNull() { return CURRENT.get(); }
     public static Principal admin() {
         Principal principal = current();
         if (!"ADMIN".equals(principal.role()))

@@ -8,6 +8,7 @@ public record ProjectResponse(
     String description,
     String baseUrl,
     String status,
+    boolean hidden,
     String domPagePath,
     Instant domScannedAt,
     Instant createdAt,

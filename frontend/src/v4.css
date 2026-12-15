@@ -1,0 +1,11 @@
+/* V4: 操作日志、邮件设置、失败证据与现场保留 */
+.filter-bar{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 16px;padding:14px;border:1px solid var(--line);background:var(--surface);border-radius:7px}
+.filter-bar .ant-input-affix-wrapper{flex:1}
+.mail-state{font-size:12px;color:var(--faint)}
+.mail-state.ready{color:var(--good)}
+.mail-error{color:#d56d75}
+.evidence-hint{flex-basis:100%;margin-top:2px;padding:8px 10px;border-left:2px solid var(--accent);background:var(--accent-bg);color:var(--ink);font-size:11px;line-height:1.6}
+.run-keep-open{border-top:0;padding-top:0}
+.settings-panel .field-grid{margin:10px 0}
+.settings-panel .field-grid label{display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--soft)}
+.settings-panel .field-grid .ant-input,.settings-panel .field-grid .ant-input-number,.settings-panel .field-grid .ant-select{width:100%}

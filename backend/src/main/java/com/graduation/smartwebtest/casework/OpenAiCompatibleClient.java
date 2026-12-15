@@ -58,7 +58,8 @@ public class OpenAiCompatibleClient {
             "只为本场景和确实需要的数据生成引用。同一值跨步骤复用同一个引用。若注册后需要登录，确认密码和后续登录密码复用注册密码。" +
             "对跨页用例，根 pagePath 使用起始页面，元素只在各自的 pagePath 使用。通过已知跳转或 goto 进入下一页，再使用该页元素。" +
             "先验证注册结果，再执行登录及登录结果断言。禁止猜测、读取、填写或绕过验证码，若验证码为必需前置条件且未明确在授权测试环境处理，不能生成该成功路径。" +
-            "表单提交后不要猜测自动跳转地址。若有可信的账户中心路径，可显式访问后断言当前 URL 仍停留在该路径，并在已知成功文案时再验证文案。" +
+            "表单提交后不要猜测自动跳转地址；很多站点登录后会回到首页。若无法从页面结构确认落地地址，使用登录后才出现的文案（如 Sign out、账户菜单）验证。" +
+            "如需验证账户中心，必须显式添加 goto 步骤再断言 URL。任何 URL 断言（包括点击后的 urlContains）都必须由起始页面或前面的 goto 覆盖，否则用例会被校验拒绝。" +
             "账户中心路径须由需求、已选页面或页面中明确指向账户中心的链接支持。多页用例的 goto 仅使用已选页面。" +
             "步骤只能使用对应的参数键。填写引用：params={\"secretRef\":\"RUN_INPUT_EXAMPLE\"}，expected={\"kind\":\"none\"}。" +
             "点击只能使用元素摘要中 clickable 为 true 的元素 ID，提交表单必须选实际提交按钮，不要选 form 容器。" +
@@ -67,7 +68,13 @@ public class OpenAiCompatibleClient {
             "check/uncheck 只能绑定元素摘要中 checkable 为 true 的元素 ID。不要绑定表单、单选按钮、链接或文本框。只勾选场景需要的复选框。" +
             "输出前逐步核对目标 ID 所在的同一条元素记录与动作是否匹配，提交按钮和同意条款复选框是不同元素。" +
             "check 的 expected.kind 必须为 checked，uncheck 为 unchecked，params 均为空对象。" +
-            "根对象必须为 {\"cases\":[{\"title\":\"…\",\"pagePath\":\"…\",\"steps\":[…]}]}，不要输出 Schema 本身。";
+            "需要测试数据的步骤要同时输出 testData：ref/label/value/sensitive/description。按元素摘要里的 " +
+            "maxLength/minLength/pattern/type/required 设计边界与负向值（空、最小、最大、最大+1、超长、特殊字符）；" +
+            "密码等敏感值可用占位值并标 sensitive=true；无法凭空获知的真实账号密码把 value 留空并在 description 说明需人工填写。" +
+            "唯一数据可用模板：{{randomEmail}}、{{randomString:12}}、{{randomInt:1000:9999}}、{{uuid}}、{{timestamp}}；" +
+            "跨用例取数用 {{lastRun:用例ID:RUN_INPUT_X}}（用例 ID 由用户提供）。" +
+            "不要把真实凭据写入用例。testData 的 ref 必须与步骤里的 secretRef 完全对应。" +
+            "根对象必须为 {\"cases\":[{\"title\":\"…\",\"pagePath\":\"…\",\"testData\":[…],\"steps\":[…]}]}，不要输出 Schema 本身。";
         String user = snapshotContext(snapshot) + "\n测试需求：" + requirement +
             "\n最多生成 " + maxCases + " 条用例。元素摘要：" + compactDom(snapshot) +
             CaseConversation.context(history) + "\nJSON Schema：" + caseSchema +
@@ -215,6 +222,10 @@ public class OpenAiCompatibleClient {
             put(item, "placeholder", element.placeholder());
             put(item, "ariaLabel", element.ariaLabel());
             put(item, "href", element.href());
+            if (element.maxLength() != null) item.put("maxLength", element.maxLength());
+            if (element.minLength() != null) item.put("minLength", element.minLength());
+            if (Boolean.TRUE.equals(element.required())) item.put("required", true);
+            put(item, "pattern", element.pattern());
             if (element.options() != null && !element.options().isEmpty())
                 item.set("options", json.valueToTree(element.options()));
             String owner = element.pagePath() == null ? snapshot.pagePath() : element.pagePath();
