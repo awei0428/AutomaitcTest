@@ -119,6 +119,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
+  const [mcpPromptMode, setMcpPromptMode] = useState<'case' | 'api'>('case');
   const [mcpToken, setMcpToken] = useState('');
   const [tourOpen, setTourOpen] = useState(() => window.localStorage.getItem(`webtest-tour-${session.user?.userId}-${session.user?.workspaceId}`) !== 'done');
   const [messageApi, contextHolder] = message.useMessage();
@@ -609,7 +610,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
   });
   const assistantSnapshot = project?.id === projectId && snapshot?.pagePath === pagePath ? snapshot : null;
   const currentWorkspaceName = session.workspaces.find(item => item.id === String(session.user?.workspaceId))?.name || '当前工作空间';
-  const mcpPrompt = [
+  const caseMcpPrompt = [
     '请连接本机 WebTest MCP，使用平台内置 Playwright 浏览器探索页面并设计测试用例。',
     `使用 Streamable HTTP，地址 ${mcpUrl}。Bearer 令牌由我在客户端的安全配置中填入。`,
     `当前工作空间：${currentWorkspaceName}。MCP 令牌只属于令牌生成时所在的工作空间，不是你看到的历史工作空间。`,
@@ -622,6 +623,18 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
     '调用 validate_case 校验（支持 additionalPages 跨页），通过后用相同参数调用一次 import_case。以返回的编号和状态汇报，测试人员在工作台审核并执行。',
     '导入后把 import_case 返回的用例编号按测试顺序调用 create_test_guide 生成测试向导（编号必须与工作台显示一致），再调用 export_test_guide 导出 Markdown/下载地址。',
   ].join('\n');
+  const apiMcpPrompt = [
+    '请连接本机 WebTest MCP，为当前项目生成接口测试用例，并调用平台执行验证。',
+    `使用 Streamable HTTP，地址 ${mcpUrl}。Bearer 令牌由我在客户端的安全配置中填入。`,
+    `当前工作空间：${currentWorkspaceName}。目标项目：${project?.name || '<项目名称>'}；目标地址（baseUrl）：${project?.baseUrl || '<项目根地址>'}。`,
+    '先调用 list_projects 核对 workspaceName 与上面一致；不一致说明令牌属于其他工作空间，停止并报告。再用 resolve_project 按名称/地址解析项目，使用返回的 projectId，禁止使用历史编号。',
+    '接口用例必须基于我提供的接口文档、curl、抓包或页面可确认的信息；缺少接口路径、方法、参数或预期结果时先向我确认，禁止编造接口地址和断言期望。',
+    '对每个接口调用 create_api_case，字段：name、method、path（以 / 开头，相对项目 baseUrl）、headers、query、body、assertions、variables、cleanup（可选）。',
+    '断言可用：STATUS_EQUALS、STATUS_2XX、BODY_CONTAINS、JSON_PATH_EQUALS、JSON_PATH_EXISTS、HEADER_EQUALS、RESPONSE_TIME_LT。动态数据用 variables 的 API_VAR_ 变量和 {{randomEmail}} 等模板；测试数据清理用 cleanup 请求。',
+    '创建后调用 run_api_case，再用 get_api_run 轮询读取结果；向我汇报每条用例编号、运行编号、HTTP 状态、断言明细和失败原因。',
+    '如果我的接口信息不足，先列出需要我补充的字段，不要生成无法验证的用例。',
+  ].join('\n');
+  const mcpPrompt = mcpPromptMode === 'api' ? apiMcpPrompt : caseMcpPrompt;
   const copyMcpPrompt = () => act('copy-mcp', async () => {
     await navigator.clipboard.writeText(mcpPrompt);
     messageApi.success('已复制连接与导入指令');
@@ -741,7 +754,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
       <div className="side-caption">工作空间</div><nav aria-label="主导航">
         {nav.map(([key, text]) =>
           <button key={key} aria-label={text} aria-current={view === key ? 'page' : undefined} className={`nav-item ${view === key ? 'active' : ''}`} onClick={() => setView(key)}><span className={`nav-glyph nav-glyph-${key}`} aria-hidden="true" />{text}</button>)}
-        <button type="button" className="nav-item" onClick={() => setMcpOpen(true)}><span className="nav-glyph nav-glyph-mcp" aria-hidden="true" />MCP 通道</button>
+        <button type="button" className="nav-item" onClick={() => { setMcpPromptMode('case'); setMcpOpen(true); }}><span className="nav-glyph nav-glyph-mcp" aria-hidden="true" />MCP 通道</button>
       </nav>
     </aside><main className="workspace"><header className="topbar">
       <div className="breadcrumbs">工作空间 <span>/</span> {project?.name || '选择项目'} <span>/</span> <strong>{nav.find(([key]) => key === view)?.[1]}</strong></div>
@@ -775,7 +788,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
           {!snapshot.elements.length && <Alert type="warning" showIcon message="此快照没有交互元素。若页面应有表单或按钮，请重新扫描并查看提示。" />}
           <Button className="next-action" onClick={() => { setView('cases'); openEditor(); }}>基于此页面编写用例</Button>
         </> : <div className="quiet-empty"><Empty description="先选择页面路径并执行扫描，元素会显示在这里。" /></div>}</>}
-      {view === 'cases' && <><div className="page-heading"><div><h1>测试用例</h1><p>当前页面快照 <span className="mono">{assistantSnapshot?.pagePath || '未选择'}</span></p></div><Space wrap><Button disabled={!projectId} onClick={() => act('cases', refreshCases)}>刷新</Button><Popconfirm title={`删除选中的 ${selectedCaseIds.length} 条用例？`} description="将从列表移除；正在执行或历史记录不会被删除。" disabled={!selectedCaseIds.length} onConfirm={deleteSelectedCases}><Button danger disabled={!selectedCaseIds.length} loading={busy === 'caseDelete'}>删除选中{selectedCaseIds.length ? `（${selectedCaseIds.length}）` : ''}</Button></Popconfirm><Button disabled={!assistantSnapshot} onClick={() => { setDesignCases([]); setDesignOpen(true); }}>测试设计</Button><Button disabled={!projectId} loading={busy === 'batch'} onClick={() => startBatch('SMOKE')}>冒烟</Button><Button disabled={!projectId} loading={busy === 'batch'} onClick={() => startBatch('REGRESSION')}>回归</Button><Button onClick={() => setMcpOpen(true)}>MCP 通道</Button><Button onClick={() => setGenerateOpen(true)}>测试助手</Button><Button type="primary" disabled={!assistantSnapshot} onClick={() => openEditor()}>编写用例</Button></Space></div>
+      {view === 'cases' && <><div className="page-heading"><div><h1>测试用例</h1><p>当前页面快照 <span className="mono">{assistantSnapshot?.pagePath || '未选择'}</span></p></div><Space wrap><Button disabled={!projectId} onClick={() => act('cases', refreshCases)}>刷新</Button><Popconfirm title={`删除选中的 ${selectedCaseIds.length} 条用例？`} description="将从列表移除；正在执行或历史记录不会被删除。" disabled={!selectedCaseIds.length} onConfirm={deleteSelectedCases}><Button danger disabled={!selectedCaseIds.length} loading={busy === 'caseDelete'}>删除选中{selectedCaseIds.length ? `（${selectedCaseIds.length}）` : ''}</Button></Popconfirm><Button disabled={!assistantSnapshot} onClick={() => { setDesignCases([]); setDesignOpen(true); }}>测试设计</Button><Button disabled={!projectId} loading={busy === 'batch'} onClick={() => startBatch('SMOKE')}>冒烟</Button><Button disabled={!projectId} loading={busy === 'batch'} onClick={() => startBatch('REGRESSION')}>回归</Button><Button onClick={() => { setMcpPromptMode('case'); setMcpOpen(true); }}>MCP 通道</Button><Button onClick={() => setGenerateOpen(true)}>测试助手</Button><Button type="primary" disabled={!assistantSnapshot} onClick={() => openEditor()}>编写用例</Button></Space></div>
         <div className="case-view-bar">
           <Radio.Group value={caseViewMode} onChange={event => setCaseViewMode(event.target.value)} optionType="button" buttonStyle="solid">
             <Radio.Button value="list">列表视图</Radio.Button>
@@ -875,13 +888,13 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
             {mcpToken && <div className="token-once"><strong>请立即复制，离开页面后无法再次查看</strong><Space.Compact className="setting-input-row"><Input.Password readOnly value={mcpToken} /><Button onClick={() => void navigator.clipboard.writeText(mcpToken).then(() => messageApi.success('已复制令牌'))}>复制</Button></Space.Compact></div>}
             <div className="mcp-prompt">
               <label htmlFor="mcp-agent-prompt">Agent 连接与导入指令</label>
-              <Input.TextArea id="mcp-agent-prompt" readOnly value={mcpPrompt} rows={5} />
+              <Input.TextArea id="mcp-agent-prompt" readOnly value={caseMcpPrompt} rows={5} />
               <Button loading={busy === 'copy-mcp'} onClick={copyMcpPrompt}>复制 Agent 指令</Button>
             </div>
           </section>
         </div> : <Empty description="设置尚未加载，请确认后端服务已启动" />}
       </>}
-      {view === 'api' && <><div className="page-heading"><div><h1>接口测试</h1><p>在项目允许的目标地址内发送 HTTP 请求，校验状态码、响应体、JSON 路径、响应头与耗时。</p></div><Space wrap><Button onClick={() => void loadApiCases()}>刷新</Button><Button type="primary" onClick={() => openApiCase()}>新建接口用例</Button></Space></div>
+      {view === 'api' && <><div className="page-heading"><div><h1>接口测试</h1><p>在项目允许的目标地址内发送 HTTP 请求，校验状态码、响应体、JSON 路径、响应头与耗时。</p></div><Space wrap><Button onClick={() => { setMcpPromptMode('api'); setMcpOpen(true); }}>MCP 生成接口用例</Button><Button onClick={() => void loadApiCases()}>刷新</Button><Button type="primary" onClick={() => openApiCase()}>新建接口用例</Button></Space></div>
         <Table className="data-table" rowKey="id" dataSource={apiCases} pagination={false} scroll={{ x: 900 }}
           locale={{ emptyText: '暂无接口用例。创建后可直接运行并查看断言报告。' }}
           columns={[
