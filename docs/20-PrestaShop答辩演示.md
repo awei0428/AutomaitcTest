@@ -4,7 +4,7 @@
 
 1. 打开 Docker Desktop。在仓库根目录执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-prestashop.ps1`。首次运行会下载官方 PrestaShop 9.2.1 镜像、启动独立 MySQL 8.0、安装演示商品，并关闭本地商城的外发邮件。两个容器使用独立数据卷，开启 Docker 后可自动恢复。
 2. 从 `start.cmd` 启动 WebTest。更新自旧代码且后端仍在运行时，重启后端以加载新许可地址。
-3. 打开 [商城](http://127.0.0.1:8088) 和 [工作台](http://127.0.0.1:5173)。在自己的工作空间中新建项目，名称可用「PrestaShop 本地商城」，地址使用 `http://127.0.0.1:8088`。使用此地址可与商城生成的链接匹配。
+3. 打开 [商城](http://127.0.0.1:18088) 和 [工作台](http://127.0.0.1:5173)。在自己的工作空间中新建项目，名称可用「PrestaShop 本地商城」，地址使用 `http://127.0.0.1:18088`。使用此地址可与商城生成的链接匹配。
 
 商城通过官方镜像运行，容器配置见 [Compose 文件](../scripts/prestashop.compose.yml)。商城数据库仅供容器网络访问。实际使用的初始凭据在本地首次启动时生成。
 

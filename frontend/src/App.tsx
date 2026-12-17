@@ -102,7 +102,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
   const [draftTestData, setDraftTestData] = useState<CaseTestData[]>([]);
   const [draftDataSets, setDraftDataSets] = useState<CaseDataSet[]>([]);
   const [newProjectName, setNewProjectName] = useState('');
-  const [newProjectUrl, setNewProjectUrl] = useState('http://127.0.0.1:8088');
+  const [newProjectUrl, setNewProjectUrl] = useState('http://127.0.0.1:18088');
   const [newProjectDescription, setNewProjectDescription] = useState('');
   const [allowedTargets, setAllowedTargets] = useState<AllowedTarget[]>([]);
   const [targetInput, setTargetInput] = useState('');
@@ -281,7 +281,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
   });
   const openProjectEditor = (item?: Project) => {
     setEditingProject(item ?? null); setNewProjectName(item?.name ?? '');
-    setNewProjectDescription(item?.description ?? ''); setNewProjectUrl(item?.baseUrl ?? 'http://127.0.0.1:8088');
+    setNewProjectDescription(item?.description ?? ''); setNewProjectUrl(item?.baseUrl ?? 'http://127.0.0.1:18088');
     setProjectOpen(true);
   };
   const archiveProject = (item: Project) => act('archiveProject', async () => {
@@ -1145,7 +1145,7 @@ export default function App({ session, refreshSession }: { session: AuthStatus; 
     <Modal title={editingProject ? '管理测试项目' : '新建测试项目'} open={projectOpen} onCancel={() => setProjectOpen(false)} onOk={saveProject} okText={editingProject ? '保存修改' : '创建项目'} confirmLoading={busy === 'project'}
       footer={(_, { OkBtn, CancelBtn }) => <div className="project-modal-footer">{editingProject?.status === 'ACTIVE' && <Popconfirm title="归档此项目？" description="历史用例与报告会保留。" onConfirm={() => archiveProject(editingProject)}><Button danger>归档项目</Button></Popconfirm>}<Space><CancelBtn /><OkBtn /></Space></div>}>
       <Form layout="vertical"><Form.Item label="项目名称" required><Input value={newProjectName} onChange={event => setNewProjectName(event.target.value)} maxLength={100} placeholder="例如：PrestaShop 本地商城" /></Form.Item>
-        <Form.Item label="目标站点根地址" required><Input value={newProjectUrl} onChange={event => setNewProjectUrl(event.target.value)} placeholder="http://127.0.0.1:8088" /></Form.Item>
+        <Form.Item label="目标站点根地址" required><Input value={newProjectUrl} onChange={event => setNewProjectUrl(event.target.value)} placeholder="http://127.0.0.1:18088" /></Form.Item>
         <Form.Item label="说明"><Input.TextArea value={newProjectDescription} onChange={event => setNewProjectDescription(event.target.value)} rows={2} /></Form.Item></Form>
     </Modal>
     <Modal title={selectedCase ? `用例 #${selectedCase.id}` : '编写测试用例'} open={editorOpen} onCancel={() => setEditorOpen(false)} footer={null} width={980} className="case-modal">

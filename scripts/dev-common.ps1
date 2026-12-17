@@ -7,7 +7,15 @@ $script:LogDir = Join-Path $script:RuntimeDir 'logs'
 $script:SecretPath = Join-Path $script:ProjectRoot '.env.local'
 $script:MySqlContainerName = 'smart-web-test-mysql'
 $script:MySqlVolumeName = 'smart-web-test-mysql-data'
-$script:TargetUrl = 'http://127.0.0.1:8088'
+$script:ShopPort = 18088
+$shopPortFile = Join-Path $script:RuntimeDir 'prestashop.port'
+if (Test-Path -LiteralPath $shopPortFile) {
+    $parsedShopPort = 0
+    if ([int]::TryParse((Get-Content -LiteralPath $shopPortFile -Raw).Trim(), [ref]$parsedShopPort) -and $parsedShopPort -ge 1 -and $parsedShopPort -le 65535) {
+        $script:ShopPort = $parsedShopPort
+    }
+}
+$script:TargetUrl = "http://127.0.0.1:$($script:ShopPort)"
 
 function Write-Section([string]$Title) {
     Write-Host ''

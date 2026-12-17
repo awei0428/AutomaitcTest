@@ -31,12 +31,12 @@ services:
       ADMIN_MAIL: demo-admin@example.test
       ADMIN_PASSWD: ${SHOP_ADMIN_PASSWORD:?Run start-prestashop.ps1}
       PS_INSTALL_AUTO: "1"
-      PS_DOMAIN: 127.0.0.1:8088
+      PS_DOMAIN: 127.0.0.1:${SHOP_PORT:-18088}
       PS_FOLDER_ADMIN: shop-admin
       PS_LANGUAGE: en
       PS_COUNTRY: gb
     ports:
-      - "127.0.0.1:8088:80"
+      - "127.0.0.1:${SHOP_PORT:-18088}:80"
     volumes:
       - shop:/var/www/html
 

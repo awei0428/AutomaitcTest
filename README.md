@@ -53,7 +53,7 @@
 
 ## 被测网站
 
-答辩业务场景使用独立部署的 [PrestaShop 9.2.1](https://github.com/PrestaShop/PrestaShop/releases/tag/9.2.1)。执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-prestashop.ps1`，然后打开 [本地商城](http://127.0.0.1:8088)。启动和演示流程见 [PrestaShop 答辩演示](docs/20-PrestaShop答辩演示.md)。
+答辩业务场景使用独立部署的 [PrestaShop 9.2.1](https://github.com/PrestaShop/PrestaShop/releases/tag/9.2.1)。执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-prestashop.ps1`，然后打开 [本地商城](http://127.0.0.1:18088)。脚本会自动选择 Windows 可绑定的端口并写入 `data/runtime/prestashop.port`（优先 18088，避免 8088 被保留端口占用），启动器与后端会自动读取该端口。启动和演示流程见 [PrestaShop 答辩演示](docs/20-PrestaShop答辩演示.md)。
 
 ## 当前工程启动与验证
 

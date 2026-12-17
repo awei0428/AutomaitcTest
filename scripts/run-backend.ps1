@@ -25,6 +25,20 @@ if (-not $env:DB_URL) {
     $env:DB_URL = "jdbc:mysql://127.0.0.1:$mysqlPort/smart_web_test?connectionTimeZone=UTC"
 }
 
+# 被测站端口由 start-prestashop.ps1 写入 data/runtime/prestashop.port；
+# 后端允许的目标源跟随该端口，避免 Windows 保留端口导致 PrestaShop 换端口后无法执行。
+if (-not $env:TARGET_ALLOWED_ORIGINS) {
+    $shopPort = 18088
+    $shopPortPath = Join-Path $projectRoot 'data/runtime/prestashop.port'
+    if (Test-Path -LiteralPath $shopPortPath) {
+        $parsedShopPort = 0
+        if ([int]::TryParse((Get-Content -LiteralPath $shopPortPath -Raw).Trim(), [ref]$parsedShopPort) -and $parsedShopPort -ge 1 -and $parsedShopPort -le 65535) {
+            $shopPort = $parsedShopPort
+        }
+    }
+    $env:TARGET_ALLOWED_ORIGINS = "http://127.0.0.1:$shopPort"
+}
+
 $env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = '1'
 
 Push-Location (Join-Path $projectRoot 'backend')

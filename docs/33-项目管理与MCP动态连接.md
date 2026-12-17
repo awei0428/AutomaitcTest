@@ -59,14 +59,14 @@ DELETE /api/v1/projects/{id}              # 软删除
 {
   "workspaceId": 2,
   "workspaceName": "项目演示空间",
-  "projects": [{"id": "6", "name": "演示项目", "baseUrl": "http://127.0.0.1:8088"}]
+  "projects": [{"id": "6", "name": "演示项目", "baseUrl": "http://127.0.0.1:18088"}]
 }
 ```
 
 ### 新增 `resolve_project`
 
 ```json
-{"name":"演示项目","baseUrl":"127.0.0.1:8088","pagePath":"/login"}
+{"name":"演示项目","baseUrl":"127.0.0.1:18088","pagePath":"/login"}
 ```
 
 按名称/地址/已扫描页面在**当前令牌工作空间**内解析项目，返回 `matches`。Agent 不再需要历史编号。

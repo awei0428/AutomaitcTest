@@ -18,7 +18,7 @@ try (Playwright playwright = Playwright.create()) {
     Browser browser = playwright.chromium().launch();       // 默认无头
     BrowserContext context = browser.newContext();
     Page page = context.newPage();
-    page.navigate("http://127.0.0.1:8088/login");
+    page.navigate("http://127.0.0.1:18088/login");
     // ... 操作
     context.close();
     browser.close();
@@ -291,7 +291,7 @@ public String validatePagePath(String baseUrl, String pagePath) {
 }
 ```
 
-配套的单元测试（`TargetUrlPolicyTest`）会拦住这些输入：`http://169.254.169.254`、`http://localhost:3306`、`http://127.0.0.1:8088@169.254.169.254/latest/meta-data`、`//evil.com`、`/../login`、`/%2e%2e/login`、`/login?next=http://evil.com`。**安全代码一定要有测试**，否则重构时很容易被改穿。
+配套的单元测试（`TargetUrlPolicyTest`）会拦住这些输入：`http://169.254.169.254`、`http://localhost:3306`、`http://127.0.0.1:18088@169.254.169.254/latest/meta-data`、`//evil.com`、`/../login`、`/%2e%2e/login`、`/login?next=http://evil.com`。**安全代码一定要有测试**，否则重构时很容易被改穿。
 
 ## 4.7 快照结构与存储
 
@@ -312,7 +312,7 @@ public record DomScanResponse(
 
 ## 检查点
 
-- [ ] 扫描 `http://127.0.0.1:8088/login` 能返回元素清单，输入框的 `locatorCandidates` 至少一个 `verifiedUnique=true`
+- [ ] 扫描 `http://127.0.0.1:18088/login` 能返回元素清单，输入框的 `locatorCandidates` 至少一个 `verifiedUnique=true`
 - [ ] 把项目 `baseUrl` 改成 `http://localhost:9999`（不在白名单）会被拒绝
 - [ ] 扫描一个不存在的路径（`/nope`）返回 `DOM_DOCUMENT_FAILED`，不是空快照
 - [ ] 连续发起 3 个扫描请求，第 3 个返回 `SCAN_BUSY`（信号量=2）

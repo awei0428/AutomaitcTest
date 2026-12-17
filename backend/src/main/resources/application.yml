@@ -30,7 +30,7 @@ app:
       max-per-hour: ${AUTH_RESET_MAX_PER_HOUR:5}
   targets:
 
-    allowed-origins: ${TARGET_ALLOWED_ORIGINS:http://127.0.0.1:8088}
+    allowed-origins: ${TARGET_ALLOWED_ORIGINS:http://127.0.0.1:18088,http://127.0.0.1:8088}
   ai:
     base-url: ${AI_BASE_URL:}
     model: ${AI_MODEL:}

@@ -136,7 +136,7 @@ coverage_tags JSON NULL
 
 - 工具列表返回 16 个工具；
 - `get_skill` 返回 guide（5296 字符）和 3 份参考文档；
-- `browser_open` 打开 `http://127.0.0.1:8088/login`，读取 41 个元素，标题 Login；
+- `browser_open` 打开 `http://127.0.0.1:18088/login`，读取 41 个元素，标题 Login；
 - `browser_act press Tab` 成功并返回最新元素；
 - `scan_page` 重新扫描并保存 41 个元素；
 - `get_flow_context(/login,/registration)` 合并 90 个元素，元素前缀正确；

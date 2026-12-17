@@ -94,7 +94,7 @@ GET    /api/v1/projects/{id}/api-runs
 ## 验证记录（2026-12-14）
 
 - V19 迁移成功；
-- `GET /login`（项目 testshop，`http://127.0.0.1:8088`）：
+- `GET /login`（项目 testshop，`http://127.0.0.1:18088`）：
   - 断言 `STATUS_EQUALS 200`、`BODY_CONTAINS "Sign in"`、`RESPONSE_TIME_LT 5000`；
   - 结果 **PASSED，3/3 断言，HTTP 200，128ms**；
 - 错误断言 `STATUS_EQUALS 201`：**FAILED，1 条失败**；
